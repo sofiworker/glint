@@ -1,0 +1,734 @@
+//! A single image surface and its window-local controls.
+
+use crate::{
+    i18n,
+    motion::{Toolbar, Zoom},
+};
+use cpui::{
+    Bitmap, Color, CursorIcon, FileDialog, FileDialogOutcome, Frame, Key, Rect, Shortcut, Sizing,
+    Ui, t,
+};
+use cpui_icons::IconName;
+use glint_core::{
+    image::{Flip, ImageFormat, PixelSize, QuarterTurn, RgbaImage},
+    viewport::Layout,
+};
+use std::{io, path::PathBuf, sync::Arc};
+
+/// Direction in the current file's directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Browse {
+    Previous,
+    Next,
+}
+
+/// An explicit viewer action. Only the worker performs file I/O or transforms pixels.
+pub enum ImageRequest {
+    Open(PathBuf),
+    /// Signed steps from the last fully loaded file. Zero cancels a pending move.
+    Browse(PathBuf, i32),
+    Paste(cpui::ClipboardImage),
+    Copy(Arc<RgbaImage>),
+    Rotate(Arc<RgbaImage>, QuarterTurn),
+    Flip(Arc<RgbaImage>, Flip),
+}
+
+/// File details captured by the decoding worker. File size can be unavailable.
+pub struct ImageFile {
+    pub path: PathBuf,
+    pub format: ImageFormat,
+    pub bytes: Option<u64>,
+}
+
+/// Completed worker output. A pasted image has no directory to browse.
+pub enum ImageResult {
+    Opened(Option<ImageFile>, RgbaImage),
+    Rotated(RgbaImage),
+    Flipped(RgbaImage),
+    CopyReady(cpui::ClipboardImage),
+    NoNeighbor,
+    Unchanged,
+}
+
+mod actions;
+mod export;
+mod glass;
+mod info;
+mod raster;
+use actions::{Action, Bar};
+use export::Export;
+use raster::Raster;
+pub use raster::Resize;
+
+const IMAGE_VIEW_TAG: u32 = 0x474c_4e54;
+
+struct Photo {
+    name: String,
+    file: Option<ImageFile>,
+    image: Arc<RgbaImage>,
+    source_size: PixelSize,
+    zoom: Zoom,
+    raster: Raster,
+    drag: Option<(f32, f32)>,
+}
+
+enum Notice {
+    Error(io::ErrorKind),
+    NoNeighbor,
+    CopyReady(cpui::ClipboardImage),
+}
+
+/// State owned only while the independent viewer window is open.
+#[derive(Default)]
+pub struct Viewer {
+    icon: Option<Bitmap>,
+    toolbar: Toolbar,
+    checker: Option<(Color, Color)>,
+    photo: Option<Photo>,
+    preview: Option<Photo>,
+    canvas_size: Option<PixelSize>,
+    loading: bool,
+    steps: i32,
+    export: Export,
+    notice: Option<Notice>,
+    action: Option<Action>,
+    menu_open: bool,
+    reveal: bool,
+    opacity: f32,
+    fullscreen: bool,
+    revision: u64,
+}
+
+impl Viewer {
+    /// Creates a viewer using the application icon in its draggable title bar.
+    pub fn new(icon: Option<Bitmap>) -> Self {
+        Self {
+            icon,
+            ..Self::default()
+        }
+    }
+
+    /// The custom drawing tag, so the shared application renderer ignores preferences windows.
+    pub const fn paint_tag() -> u32 {
+        IMAGE_VIEW_TAG
+    }
+
+    /// Requests a native file dialog on the next viewer frame.
+    pub fn pick_image(&mut self) {
+        self.action = Some(Action::Open);
+    }
+
+    /// Requests an explicit paste from the tray or another window.
+    pub fn paste(&mut self) {
+        self.action = Some(Action::Paste);
+    }
+
+    /// Keeps the previous image visible while its replacement is decoded.
+    pub fn loading(&mut self, request: &ImageRequest) {
+        self.steps = match request {
+            ImageRequest::Browse(_, steps) => *steps,
+            _ => 0,
+        };
+        self.loading = true;
+        self.notice = None;
+    }
+
+    /// Measured physical canvas or a first-frame estimate before CPUI lays out the window.
+    pub fn canvas_size(&self) -> Option<PixelSize> {
+        self.canvas_size.or_else(|| PixelSize::new(960, 640))
+    }
+
+    /// Displays provisional pixels without changing the editable photo or the navigation origin.
+    pub fn preview(&mut self, path: PathBuf, source_size: PixelSize, image: RgbaImage) {
+        if !self.loading {
+            return;
+        }
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.preview = Some(Photo {
+            name,
+            file: Some(ImageFile {
+                path,
+                format: ImageFormat::Jpeg,
+                bytes: None,
+            }),
+            source_size,
+            image: Arc::new(image),
+            zoom: Zoom::default(),
+            raster: Raster::default(),
+            drag: None,
+        });
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Installs a worker result. Failures preserve the image and the directory cursor.
+    pub fn finish(&mut self, result: io::Result<ImageResult>) {
+        let browsing = std::mem::take(&mut self.steps) != 0;
+        self.loading = false;
+        let preview = self.preview.take();
+        if preview.is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        match result {
+            Ok(ImageResult::Opened(file, image)) => {
+                self.reveal = self.photo.is_some() && !browsing && preview.is_none();
+                let name = file
+                    .as_ref()
+                    .and_then(|f| f.path.file_name())
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| t!("clipboard-image").to_string());
+                let preview = preview.filter(|p| {
+                    p.file
+                        .as_ref()
+                        .zip(file.as_ref())
+                        .is_some_and(|(a, b)| a.path == b.path)
+                        && p.source_size == image.size()
+                });
+                let zoom = preview.as_ref().map(|p| p.zoom).unwrap_or_default();
+                let mut raster = Raster::default();
+                raster.pixels = preview.and_then(|p| Arc::into_inner(p.image));
+                self.photo = Some(Photo {
+                    source_size: image.size(),
+                    name,
+                    file,
+                    image: Arc::new(image),
+                    zoom,
+                    raster,
+                    drag: None,
+                });
+            }
+            Ok(ImageResult::Rotated(image)) => {
+                if let Some(photo) = &mut self.photo {
+                    photo.source_size = image.size();
+                    photo.image = Arc::new(image);
+                    photo.raster = Raster::default();
+                    photo.zoom = Zoom::default();
+                    photo.drag = None;
+                }
+            }
+            Ok(ImageResult::Flipped(image)) => {
+                if let Some(photo) = &mut self.photo {
+                    photo.source_size = image.size();
+                    photo.image = Arc::new(image);
+                    photo.raster = Raster::default();
+                    photo.drag = None;
+                }
+            }
+            Ok(ImageResult::CopyReady(image)) => {
+                self.notice = Some(Notice::CopyReady(image));
+                return;
+            }
+            Ok(ImageResult::Unchanged) => return,
+            Ok(ImageResult::NoNeighbor) => {
+                self.notice = Some(Notice::NoNeighbor);
+                return;
+            }
+            Err(error) => {
+                self.notice = Some(Notice::Error(error.kind()));
+                return;
+            }
+        }
+        if !browsing {
+            self.toolbar = Toolbar::default();
+        }
+        self.menu_open = false;
+        self.revision = self.revision.wrapping_add(1);
+        self.notice = None;
+    }
+
+    /// Draws the viewer and returns at most one worker request per interaction.
+    pub fn show(&mut self, ui: &mut Ui<'_>) -> Option<ImageRequest> {
+        self.export_feedback(ui);
+        match self.notice.take() {
+            Some(Notice::CopyReady(image)) => ui.copy_image(image),
+            Some(Notice::NoNeighbor) => {
+                ui.toast(t!("no-neighbor"));
+            }
+            Some(Notice::Error(kind)) => {
+                let message = if kind == io::ErrorKind::FileTooLarge {
+                    t!("image-large")
+                } else {
+                    t!("image-failed")
+                };
+                ui.toast(message).danger();
+            }
+            None => {}
+        }
+        let modal = ui.is_dialog_open(info::KEY) || ui.dialog_dismissed(info::KEY);
+        if !modal && !self.menu_open {
+            let file = self
+                .photo
+                .as_ref()
+                .is_some_and(|photo| photo.file.is_some());
+            self.action = self.action.or_else(|| {
+                Action::shortcut(ui, file).filter(|action| {
+                    !self.loading || (self.steps != 0 && matches!(action, Action::Browse(_)))
+                })
+            });
+        }
+        let mut toggle_fullscreen = !modal && ui.key_pressed(Key::F11);
+        if !modal && !self.menu_open && ui.key_pressed(Key::Escape) {
+            if self.fullscreen {
+                toggle_fullscreen = true;
+            } else {
+                ui.request_close();
+            }
+        }
+        if !modal && ui.shortcut_pressed(Shortcut::command('o')) {
+            self.pick_image();
+        }
+        ui.column().fill().children(|ui| {
+            if !self.fullscreen {
+                toggle_fullscreen |= self.title_bar(ui);
+            } else if let Some(photo) = self.preview.as_ref().or(self.photo.as_ref()) {
+                ui.set_title(format_args!("{} — {}", photo.name, i18n::app_name()));
+            }
+            if self.photo.is_some() || self.preview.is_some() {
+                toggle_fullscreen |= self.surface(ui);
+            } else {
+                self.empty(ui);
+            }
+        });
+        if toggle_fullscreen {
+            self.menu_open = false;
+            self.fullscreen = !self.fullscreen;
+            ui.set_fullscreen(self.fullscreen);
+        }
+        if matches!(self.action, Some(Action::Info)) {
+            self.action = None;
+            if self.photo.is_some() {
+                ui.open_dialog(info::KEY);
+            }
+        }
+        if let Some(photo) = &self.photo {
+            info::show(ui, photo);
+        }
+        if matches!(self.action, Some(Action::Save)) {
+            self.action = None;
+            self.choose_export(ui);
+        } else if matches!(self.action, Some(Action::Open)) {
+            self.action = None;
+            ui.show_file_dialog(
+                "image",
+                FileDialog::open_file()
+                    .title(t!("open-image").to_string())
+                    .filter(
+                        t!("image-files").to_string(),
+                        &["png", "jpg", "jpeg", "bmp"],
+                    ),
+            );
+        }
+        match ui.file_dialog_outcome("image") {
+            Some(FileDialogOutcome::Chosen(paths)) => {
+                paths.first().cloned().map(ImageRequest::Open)
+            }
+            Some(FileDialogOutcome::Unavailable) => {
+                ui.toast(t!("picker-failed")).danger();
+                None
+            }
+            _ => self
+                .action
+                .take()
+                .and_then(|action| action.request(ui, self.photo.as_ref(), self.steps)),
+        }
+    }
+
+    fn title_bar(&mut self, ui: &mut Ui<'_>) -> bool {
+        let wide = ui.window_size().0 >= 560.;
+        let mut toggle = false;
+        let saving = self.is_saving();
+        ui.row()
+            .w_fill()
+            .min_h(40)
+            .pl(6)
+            .pr(6)
+            .gap(8)
+            .items_center()
+            .drag_window()
+            .children(|ui| {
+                if let Some(photo) = self.preview.as_ref().or(self.photo.as_ref()) {
+                    ui.set_title(format_args!("{} — {}", photo.name, i18n::app_name()));
+                    ui.row().gap(2).items_center().children(|ui| {
+                        let bar = if wide { Bar::Wide } else { Bar::Narrow };
+                        actions::commands(
+                            ui,
+                            bar,
+                            self.loading,
+                            saving,
+                            &mut self.action,
+                            &mut self.menu_open,
+                        );
+                    });
+                    ui.text(&photo.name)
+                        .w_fill()
+                        .truncate()
+                        .text_sm()
+                        .text_align(cpui::Align::Center);
+                    if wide && ((self.loading && self.steps == 0) || saving) {
+                        ui.spinner();
+                    }
+                    if wide {
+                        toggle = tool(ui, IconName::Expand, &t!("full-screen"));
+                        divider(ui);
+                    }
+                } else {
+                    if let Some(icon) = &self.icon {
+                        ui.image(icon).size(20, 20);
+                    }
+                    let title = t!("open-image");
+                    ui.set_title(format_args!("{} — {}", title, i18n::app_name()));
+                    ui.text(title).w_fill().truncate();
+                }
+                ui.row().gap(2).children(|ui| {
+                    if tool(ui, IconName::Minus, &t!("viewer-minimize")) {
+                        ui.minimize_window();
+                    }
+                    let maximized = ui.window_maximized();
+                    let resize = if maximized {
+                        tool(ui, IconName::WindowRestore, &t!("viewer-restore"))
+                    } else {
+                        tool(ui, IconName::WindowMaximize, &t!("viewer-maximize"))
+                    };
+                    if resize {
+                        ui.set_window_maximized(!maximized);
+                    }
+                    if tool(ui, IconName::Close, &t!("viewer-close")) {
+                        ui.request_close();
+                    }
+                });
+            });
+        toggle
+    }
+
+    fn empty(&mut self, ui: &mut Ui<'_>) {
+        ui.column()
+            .fill()
+            .bg_muted()
+            .center()
+            .gap(12)
+            .children(|ui| {
+                if self.loading {
+                    ui.spinner();
+                    ui.text(t!("image-loading")).muted();
+                } else {
+                    let accent = ui.theme().accent;
+                    ui.icon(IconName::Image).size(40).text_color(accent);
+                    ui.heading(t!("image-drop"));
+                    ui.text("PNG   ·   JPEG   ·   BMP").muted();
+                    if ui
+                        .button(t!("open-image"))
+                        .icon(IconName::FolderOpen)
+                        .primary()
+                        .clicked()
+                    {
+                        self.pick_image();
+                    }
+                    if ui
+                        .button(t!("paste-image"))
+                        .icon(IconName::Clipboard)
+                        .ghost()
+                        .clicked()
+                    {
+                        self.paste();
+                    }
+                }
+            });
+    }
+
+    fn surface(&mut self, ui: &mut Ui<'_>) -> bool {
+        let saving = self.is_saving();
+        let Some(photo) = self.preview.as_mut().or(self.photo.as_mut()) else {
+            return false;
+        };
+        let before = photo.zoom;
+        let old_bounds = (self.toolbar.bounds, self.toolbar.arrows);
+        let mut toggle = false;
+        let theme = ui.theme();
+        let colors = (theme.surface, theme.border);
+        if self.checker != Some(colors) {
+            self.checker = Some(colors);
+            self.revision = self.revision.wrapping_add(1);
+        }
+        let compact = ui.window_size().0 < 560.;
+        let opacity = crate::motion::reveal(ui, std::mem::take(&mut self.reveal));
+        if self.opacity != opacity {
+            self.opacity = opacity;
+            self.revision = self.revision.wrapping_add(1);
+        }
+        let canvas = Color::hex(0x191c20);
+        ui.stack().fill().bg(canvas).children(|ui| {
+            let layout = photo.canvas(ui, self.revision, &mut self.canvas_size);
+            // Replacing the empty view can leave a zero-sized canvas for one frame.
+            let Some((layout, target)) = layout else {
+                if ui.window_size().0 > 0. && ui.window_size().1 > 45. {
+                    ui.request_repaint();
+                }
+                return;
+            };
+            if ((self.loading && self.steps == 0) || saving) && self.fullscreen {
+                ui.row()
+                    .self_start()
+                    .justify_self_center()
+                    .mt(16)
+                    .p(8)
+                    .rounded_lg()
+                    .bg_surface()
+                    .children(|ui| {
+                        ui.spinner();
+                        ui.text(if saving {
+                            t!("saving-copy")
+                        } else {
+                            t!("image-loading")
+                        });
+                    });
+            }
+            self.toolbar.update(ui, self.fullscreen && self.menu_open);
+            let opacity = self.toolbar.zoom_opacity;
+            let arrows = self.toolbar.arrow_opacity;
+            self.toolbar.arrows = None;
+            self.toolbar.bounds = None;
+            if opacity == 0. && arrows == 0. {
+                return;
+            }
+            ui.with_theme(glass::theme(theme), |ui| {
+                if photo.file.is_some() && arrows > 0. {
+                    let (action, bounds) =
+                        actions::navigation(ui, arrows, self.loading && self.steps == 0);
+                    self.toolbar.arrows = Some(bounds);
+                    self.action = action.or(self.action);
+                }
+                if opacity == 0. {
+                    return;
+                }
+                let (_, bar) = ui
+                    .container(glass::row(opacity))
+                    .self_end()
+                    .justify_self_center()
+                    .mb(14)
+                    .items_center()
+                    .gap(2)
+                    .p(5)
+                    .px(7)
+                    .tabular_nums(true)
+                    .children_with_response(|ui| {
+                        if self.fullscreen {
+                            actions::commands(
+                                ui,
+                                Bar::Fullscreen,
+                                self.loading,
+                                saving,
+                                &mut self.action,
+                                &mut self.menu_open,
+                            );
+                            divider(ui);
+                        }
+                        photo.zoom_controls(ui, layout, target);
+                        if self.fullscreen || compact {
+                            divider(ui);
+                            toggle = if self.fullscreen {
+                                tool(ui, IconName::Shrink, &t!("exit-full-screen"))
+                            } else {
+                                tool(ui, IconName::Expand, &t!("full-screen"))
+                            };
+                        }
+                    });
+                self.toolbar.bounds = Some(bar.rect());
+            });
+        });
+        // CPUI reports a control's measured bounds on the next pass. Refresh the
+        // photo when those bounds arrive, including with animations disabled.
+        let moved = (self.toolbar.bounds.is_some() && old_bounds.0 != self.toolbar.bounds)
+            || (self.toolbar.arrows.is_some() && old_bounds.1 != self.toolbar.arrows);
+        if before != photo.zoom || moved {
+            self.revision = self.revision.wrapping_add(1);
+            ui.request_repaint();
+        }
+        toggle
+    }
+
+    /// Clips scaling to the visible canvas without copying the source into a second bitmap.
+    pub fn paint(&self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+        if tag != IMAGE_VIEW_TAG {
+            return;
+        }
+        let Some(photo) = self.preview.as_ref().or(self.photo.as_ref()) else {
+            return;
+        };
+        let size = photo.source_size;
+        let Some(layout) = photo
+            .zoom
+            .shown()
+            .layout(size, (rect.w, rect.h), frame.scale())
+        else {
+            return;
+        };
+        let (x, y, ..) = layout.bounds;
+        let dpi = frame.scale();
+        let extent = raster::physical_size(layout, dpi);
+        let image = Rect::new(
+            ((rect.x + x) * dpi).round() / dpi,
+            ((rect.y + y) * dpi).round() / dpi,
+            extent.width.get() as f32 / dpi,
+            extent.height.get() as f32 / dpi,
+        );
+        if !photo.image.is_known_opaque()
+            && let Some(colors) = self.checker
+        {
+            frame.checker(image, 10., colors, rect);
+        }
+        let pixels = photo
+            .raster
+            .pixels
+            .as_ref()
+            // Reuse the filtered frame during nearby zoom steps and window resizes.
+            .filter(|r| {
+                layout.zoom < 1.
+                    && extent.width.get() <= r.size().width.get().saturating_mul(2)
+                    && extent.height.get() <= r.size().height.get().saturating_mul(2)
+            })
+            .unwrap_or(&photo.image);
+        let size = pixels.size();
+        let (width, height) = (size.width.get(), size.height.get());
+        frame.with_opacity(self.opacity, |frame| {
+            frame.pixels_scaled(image, width, height, pixels.pixels(), rect);
+            glass::frost(frame, &self.toolbar, image, pixels);
+        });
+    }
+}
+
+fn divider(ui: &mut Ui<'_>) {
+    let color = ui.theme().border;
+    ui.row().size(1, 18).mx(3).bg(color).children(|_| {});
+}
+
+fn tool(ui: &mut Ui<'_>, icon: IconName, label: &impl std::fmt::Display) -> bool {
+    ui.button(label)
+        .icon(icon)
+        .icon_only()
+        .ghost()
+        .tooltip(label)
+        .clicked()
+}
+
+impl Photo {
+    fn canvas(
+        &mut self,
+        ui: &mut Ui<'_>,
+        revision: u64,
+        canvas_size: &mut Option<PixelSize>,
+    ) -> Option<(Layout, f32)> {
+        let canvas = ui
+            .custom_area(IMAGE_VIEW_TAG, Sizing::FILL, Sizing::FILL)
+            .revision(revision)
+            .track_pointer()
+            .focusable()
+            .aria_role(cpui::accesskit::Role::Image)
+            .aria_label(&self.name)
+            .response();
+        let rect = canvas.rect();
+        let (layout, target) = self.zoom.frame(ui, self.source_size, (rect.w, rect.h))?;
+        let scale = ui.scale_factor();
+        *canvas_size = PixelSize::new(
+            (rect.w * scale).round() as u32,
+            (rect.h * scale).round() as u32,
+        );
+        if self.source_size == self.image.size() && self.zoom.shown() == self.zoom.target() {
+            self.raster.schedule(ui, layout, self.image.size());
+        }
+        if ui.is_dialog_open(info::KEY) || ui.dialog_dismissed(info::KEY) {
+            self.drag = None;
+            return Some((layout, target));
+        }
+        let input = ui.input();
+        if let Some((x, y)) = input.pointer {
+            let point = (x - rect.x, y - rect.y);
+            if canvas.hovered() && input.scroll != 0.0 {
+                let zoom = target * (-input.scroll / 240.).exp2();
+                self.zoom.at(layout, zoom, point);
+            } else if canvas.double_clicked() {
+                if self.zoom.target().is_fit() {
+                    self.zoom.at(layout, 1., point);
+                } else {
+                    self.zoom.fit(layout);
+                }
+            } else if (canvas.pressed() || (input.released && self.drag.is_some()))
+                && let Some((last_x, last_y)) = self.drag.replace(point)
+                && !self.zoom.shown().is_fit()
+                && (last_x, last_y) != point
+            {
+                self.zoom
+                    .snap(layout.pan(point.0 - last_x, point.1 - last_y));
+            }
+        }
+        if !input.down || input.cancel {
+            self.drag = None;
+        }
+        if canvas.hovered() && !self.zoom.target().is_fit() {
+            ui.set_cursor(if self.drag.is_some() {
+                CursorIcon::Grabbing
+            } else {
+                CursorIcon::Grab
+            });
+        }
+        if let Some(pinch) = ui.pinch_on(&canvas) {
+            self.zoom
+                .snap(layout.zoom_at(layout.zoom * pinch.factor, pinch.center));
+        }
+        if !self.zoom.target().is_fit() {
+            for (key, dx, dy) in [
+                (Key::Left, 48., 0.),
+                (Key::Right, -48., 0.),
+                (Key::Up, 0., 48.),
+                (Key::Down, 0., -48.),
+            ] {
+                if dx != 0. && self.file.is_some() && !ui.input().shift {
+                    continue;
+                }
+                if ui.key_pressed(key) {
+                    self.zoom.snap(layout.pan(dx, dy));
+                }
+            }
+        }
+        let center = layout.center();
+        if ui.shortcut_pressed(Shortcut::command('-')) {
+            self.zoom.at(layout, target / 1.25, center);
+        } else if ui.shortcut_pressed(Shortcut::command('1')) {
+            self.zoom.at(layout, 1., center);
+        } else if ui.shortcut_pressed(Shortcut::command('='))
+            || ui.shortcut_pressed(Shortcut::command('=').shift())
+        {
+            self.zoom.at(layout, target * 1.25, center);
+        } else if ui.shortcut_pressed(Shortcut::command('0')) {
+            self.zoom.fit(layout);
+        }
+        Some((layout, target))
+    }
+
+    fn zoom_controls(&mut self, ui: &mut Ui<'_>, layout: Layout, target: f32) {
+        let center = layout.center();
+        if tool(ui, IconName::Minus, &t!("zoom-out")) {
+            self.zoom.at(layout, target / 1.25, center);
+        }
+        if ui
+            .button(format!("{:.0}%", layout.zoom * 100.))
+            .w(60)
+            .ghost()
+            .tooltip(t!("actual-size"))
+            .clicked()
+        {
+            self.zoom.at(layout, 1., center);
+        }
+        if tool(ui, IconName::Plus, &t!("zoom-in")) {
+            self.zoom.at(layout, target * 1.25, center);
+        }
+        if tool(ui, IconName::FloatingWindow, &t!("fit-image")) {
+            self.zoom.fit(layout);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

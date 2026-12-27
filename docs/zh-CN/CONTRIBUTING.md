@@ -29,6 +29,8 @@ cargo run --locked -- --show
 
 ## 评审前检查
 
+改完代码即可运行 `./scripts/test-gui.ps1`，无需等到提交。在 Codex 设置的 Hooks 中审核并信任项目的 Stop 钩子，即可在回合结束时自动检查。快照和 CI 差异图的使用方法见 [GUI 回归测试](../development/testing.md#gui-regression-checks)。
+
 ```powershell
 cargo fmt --all --check
 cargo check --workspace --all-targets --locked

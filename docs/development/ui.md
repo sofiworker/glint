@@ -16,6 +16,10 @@ Check [CPUI components](https://cpui.io/components/) and examples for the locked
 - Use stable message IDs in the English and Simplified Chinese [Fluent resources](../../crates/glint-ui/locales/). Follow the system language initially and fall back to English. Update titles, tooltips, accessible names, and tray menus together.
 - Adapt layouts to available container width. Allow the body to scroll while keeping exit and restore actions reachable. Give icon buttons accessible names and make keyboard focus predictable.
 
+## Viewer commands
+
+Keep frequent commands directly accessible in a desktop window. Group secondary commands in a popover and retain localized names and tooltips for icon buttons. Keep keyboard bindings in the guide. Place previous and next controls at the vertical midpoint of opposite canvas edges at all window sizes. Keep them available for repeated clicks while hovered, independently of the zoom bar's idle fade. See [Windows command bars](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/command-bar) and [Apple toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars).
+
 ## Acceptance
 
 Drive controls by role and accessible name with `cpui-test`. Cover normal and minimum window widths, both languages, and theme switching. Verify affected tray, focus, screen reader, scaling, and multi-monitor behavior on Windows. Offscreen tests cover only part of desktop integration.

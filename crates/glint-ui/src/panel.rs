@@ -6,6 +6,7 @@ use cpui_icons::IconName;
 pub struct Panel {
     icon: Option<Bitmap>,
     resident: bool,
+    quit_requested: bool,
     capture: Option<bool>,
     appearance: Appearance,
     language: &'static str,
@@ -17,6 +18,7 @@ impl Panel {
         Self {
             icon,
             resident: false,
+            quit_requested: false,
             capture: None,
             appearance: Appearance::System,
             language: match cpui::i18n::language().as_deref() {
@@ -34,6 +36,11 @@ impl Panel {
     /// Shows the minimize-to-tray action only when the application has a tray icon.
     pub fn set_resident(&mut self, resident: bool) {
         self.resident = resident;
+    }
+
+    /// Lets the desktop finish pending writes before honoring a quit request.
+    pub fn take_quit(&mut self) -> bool {
+        std::mem::take(&mut self.quit_requested)
     }
 
     /// Updates the capture support indicator. `None` means no query result is available.
@@ -129,7 +136,8 @@ impl Panel {
                         .ghost()
                         .clicked()
                     {
-                        ui.quit();
+                        self.quit_requested = true;
+                        ui.waker().wake();
                     }
                     if self.resident
                         && ui
@@ -180,8 +188,7 @@ mod tests {
 
     #[test]
     fn preferences_and_exit_are_accessible_in_both_layouts() {
-        i18n::translations().install();
-        cpui::i18n::set_language("en-US");
+        let _locale = i18n::test_locale("en-US");
         let mut panel = Panel::new(None);
         panel.set_resident(true);
         panel.set_capture_support(Some(true));
@@ -194,6 +201,9 @@ mod tests {
         harness.resize(320, 280);
         harness.get(Role::Button, "收起到托盘");
         harness.get(Role::Button, "退出");
+        harness.click(Role::Button, "退出");
+        assert!(harness.app.take_quit());
+        assert!(!harness.app.take_quit());
         harness.app.set_resident(false);
         harness.resize(340, 320);
         assert!(harness.find(Role::Button, "收起到托盘").is_none());

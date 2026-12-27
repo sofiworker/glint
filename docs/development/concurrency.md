@@ -6,6 +6,20 @@
 - Define each long-lived task's owner, capacity, overload policy, cancellation signal, and stop condition. Budget for both item count and size. Control messages must still get through when the data queue is full.
 - Lock only the shared state needed for the operation. Take a snapshot and release the lock before system calls, callbacks, blocking I/O, or `await`. Never block the UI thread waiting for work that needs the UI event loop.
 
+## Resident image tasks
+
+[Desktop](../../crates/glint-app/src/desktop.rs) owns the [task module](../../crates/glint-app/src/task.rs) and the [image loader](../../crates/glint-app/src/loader.rs). The first request starts a Tokio runtime with one scheduler thread and at most one blocking thread. The scheduler sleeps on `Notify`. WIC calls, directory scans, PNG conversion and rotation run on `spawn_blocking`. Each WIC operation initializes and releases COM on its own calling thread.
+
+`Latest` accepts one active operation and one replaceable pending input. Each request gets a fresh `oneshot` channel. Replacing the receiver invalidates the old result even if it has already arrived. The worker publishes the result before waking CPUI and can proceed to the next request without a UI round trip. The event loop checks the current receiver without waiting. No timer drives the queue.
+
+Folder navigation accumulates signed steps from the last committed photo. One natural-sorted filename index per viewer is reused while the folder modification stamp matches. The index budgets 16 MiB for names and entries. Scans check cancellation between entries. A separate one-shot preview channel belongs to the active request. A preview can change the display while the original remains the navigation and rollback point. Only the full decode enables edits and export.
+
+Display filtering has its own `Latest` slot on the same runtime. Results must match the current source allocation and requested physical size. Closing the viewer drops both receivers, the index and pending inputs. WIC checks cancellation between sequential row strips. A native preview, EXIF transform, filter or rotation already in progress can finish in the background. Their results cannot reach a reopened viewer. On process exit, drop the loader before the runtime. The runtime gives blocking work up to two seconds to finish. A stalled system call can outlive this wait. Reserve this policy for disposable work. Saving, exporting and recording require explicit completion and shutdown handling.
+
+PNG export uses `Single` on the same runtime. The [save dialog](../../crates/glint-ui/src/viewer/export.rs) holds an immutable snapshot from the moment it opens. One confirmed write occupies the slot until the desktop consumes its result. A second submission receives a busy error. Navigation can queue independently. A normal close or quit waits for the write without blocking the event loop. Failure cancels the pending exit and brings the viewer forward. A stalled destination can delay exit.
+
+Run `cargo test --locked -p glint-app task::tests` to verify replacement, cancellation, recovery and shutdown. See the [desktop measurements](performance.md#background-task-comparison) for the Release comparison.
+
 ## Overload behavior
 
 | Data | Policy |

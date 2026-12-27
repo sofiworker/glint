@@ -1002,8 +1002,11 @@ version = "0.1.0"
 dependencies = [
  "cpui",
  "cpui-desktop",
+ "cpui-render",
+ "glint-core",
  "glint-platform",
  "glint-ui",
+ "tokio",
  "winresource",
 ]
 
@@ -1015,6 +1018,7 @@ version = "0.1.0"
 name = "glint-platform"
 version = "0.1.0"
 dependencies = [
+ "glint-core",
  "windows",
 ]
 
@@ -1025,6 +1029,7 @@ dependencies = [
  "cpui",
  "cpui-icons",
  "cpui-test",
+ "glint-core",
 ]
 
 [[package]]

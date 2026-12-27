@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+glint-core.workspace = true
 cpui.workspace = true
 cpui-icons.workspace = true
 

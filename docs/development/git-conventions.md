@@ -64,11 +64,11 @@ git config --local core.hooksPath .githooks
 git config --show-origin --get core.hooksPath
 ```
 
-Git for Windows includes Bash. On Unix, the three hook files need executable permission. See [hook setup and troubleshooting](../references/git/operations.md). The checks do not need a network connection.
+Git for Windows includes Bash. The GUI check uses Windows PowerShell or PowerShell 7 (`pwsh`). On Unix, install `pwsh` and give the three hook files executable permission. See [hook setup and troubleshooting](../references/git/operations.md). Cargo needs the locked dependencies in its cache to run offline.
 
 | Check | Behavior |
 | --- | --- |
-| `pre-commit` | Checks the Codex action, task branch, and staged whitespace. Rejects staged additions that have been deleted from disk. The initial commit may use an unborn `main`. |
+| `pre-commit` | Checks the Codex action, task branch, staged whitespace and missing additions, then runs the [GUI suite](testing.md#gui-regression-checks) against the proposed commit. The initial commit may use an unborn `main`. |
 | `commit-msg` | Checks the subject format, length, blank line before the body, and common Han characters in the message. |
 | `pre-push` | Checks the Codex push action separately from commit authorization. |
 | [Pull request workflow](../../.github/workflows/windows.yml) | Rechecks the source branch and every non-merge commit introduced by the PR, even when local hooks are missing. |

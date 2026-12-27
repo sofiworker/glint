@@ -17,6 +17,22 @@ Settings use a row when the container has at least 360 logical pixels of availab
 
 Use CPUI theme tokens and named controls. The light and dark accents are set in `Panel::options`. Use `cpui-icons` for actions. The [brand guide](../.github/assets/brand/README.md) explains how to regenerate the [application icons](../crates/glint-app/assets/).
 
+## Image viewer
+
+The [information sheet](../crates/glint-ui/src/viewer/info.rs) uses CPUI's modal sheet, scrollable content and selectable text. Ctrl + I opens it. Escape dismisses the sheet before leaving full screen or closing the viewer. The worker supplies the WIC format and optional file size. The UI reads current dimensions and the cached alpha scan without opening files. Flips use the same worker as rotation and preserve the viewport.
+
+The [export controls](../crates/glint-ui/src/viewer/export.rs) use CPUI's native save dialog and a shared snapshot. Ctrl + S and **Save PNG copy** start the same operation. The viewer uses `Ui::request_close` so the desktop can defer closing while a confirmed write is pending.
+
+The [task module](../crates/glint-app/src/task.rs) starts Tokio on the first image request. It wakes CPUI after publishing a result. Closing the viewer cancels delivery, so a late decode cannot populate a new window. See [concurrency and shutdown](development/concurrency.md#resident-image-tasks) for queue limits and cancellation.
+
+[Image commands](../crates/glint-ui/src/viewer/actions.rs) dispatch explicit user actions to the [image worker](../crates/glint-app/src/loader.rs). CPUI handles system clipboard exchange on the UI thread. The worker uses the PNG module of the existing `cpui-render` package to encode borrowed pixels or decode an owned clipboard payload. This module is public but hidden from Rustdoc in 0.4.3. Check its API, size limits and alpha round-trip test when upgrading CPUI. CPUI does not return a system clipboard write result.
+
+[Viewer](../crates/glint-ui/src/viewer.rs) keeps frequent actions in the draggable title bar and secondary actions in an icon popover. The floating zoom bar fades after 1.6 idle seconds. Pointer movement or Tab restores it. Downscaling uses the physical output dimensions. A matching WIC preview is reused. Other sizes use CPUI's alpha-weighted area filter `scale_rgba` on the blocking worker. [Motion](../crates/glint-ui/src/motion.rs) owns zoom transitions and the toolbar's idle timer. The viewer samples the Windows animation preference when its window opens.
+
+The [glass module](../crates/glint-ui/src/viewer/glass.rs) shares a translucent CPUI gradient between the navigation buttons and zoom bar. It softens the displayed photo inside the rounded controls using clipped, offset samples. No full-frame scratch image is needed. CPUI 0.4.3 exposes `Frame::within_rounded` as a hidden API. Recheck its physical clip coordinates and run the `glass_softens` regression test when upgrading.
+
+Run `cargo test --locked --release --workspace --lib zoom_cost -- --ignored --nocapture` to compare 4K and 8K sources in a 1920 × 1080 offscreen window. The [probe](../crates/glint-ui/src/viewer/tests.rs) warms up once, then measures 96 zoom frames at simulated 60 Hz and 96 pointer moves at 100% per source. It includes offscreen snapshots and excludes decoding, desktop composition and display latency.
+
 ## Change text and test it
 
 Add matching message IDs and variables to [English](../crates/glint-ui/locales/en-US.ftl) and [Simplified Chinese](../crates/glint-ui/locales/zh-CN.ftl). [i18n.rs](../crates/glint-ui/src/i18n.rs) registers English first as the fallback. When the language changes, update both the window title and the tray labels.

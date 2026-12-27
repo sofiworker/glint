@@ -29,6 +29,8 @@ Follow the reading order in [AGENTS.md](../AGENTS.md). Consult the [Rust develop
 
 ## Before review
 
+Run `./scripts/test-gui.ps1` after code changes, even without a commit. See [GUI regression checks](../docs/development/testing.md#gui-regression-checks) for Codex hook review, local snapshots and CI differences.
+
 ```powershell
 cargo fmt --all --check
 cargo check --workspace --all-targets --locked

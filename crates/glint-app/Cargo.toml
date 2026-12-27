@@ -15,10 +15,13 @@ name = "glint"
 path = "src/main.rs"
 
 [dependencies]
+glint-core.workspace = true
 cpui.workspace = true
 cpui-desktop.workspace = true
+cpui-render.workspace = true
 glint-platform.workspace = true
 glint-ui.workspace = true
+tokio.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 winresource.workspace = true

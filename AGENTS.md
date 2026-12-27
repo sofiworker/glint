@@ -55,6 +55,8 @@ Read [Git conventions](docs/development/git-conventions.md) before editing or pe
 
 ## Verification and handoff
 
+After editing application code, UI resources, GUI tests or build inputs, run `./scripts/test-gui.ps1` from the root before handing work back, even when no commit is planned. The full locked workspace test command below also covers this suite. Check the result, fix regressions in scope, and rerun after the last change. Report unresolved failures. Do not wait for Git or assume the Codex Stop hook is trusted. Never regenerate an existing visual reference just to make a test pass. See [GUI regression checks](docs/development/testing.md#gui-regression-checks).
+
 Add tests for behavior changes, including boundaries, failures, and regressions. Keep unit tests near the implementation and integration tests under the member's `tests/` directory. Run applicable checks from the repository root.
 
 ```sh

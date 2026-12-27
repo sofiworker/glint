@@ -17,6 +17,22 @@
 
 优先使用 CPUI 主题颜色和带名称的控件。浅色、深色强调色在 `Panel::options` 设置。操作图标使用 `cpui-icons`。修改品牌图形后，按[品牌素材说明](../../.github/assets/brand/README.md)重新生成[应用图标](../../crates/glint-app/assets/)。
 
+## 图片查看器
+
+[图片信息面板](../../crates/glint-ui/src/viewer/info.rs)使用 CPUI 的侧边面板、滚动区域和可选择文本。按 Ctrl + I 打开，按 Esc 优先关闭面板，保留全屏或窗口状态。后台任务提供 WIC 识别的格式和可读取的文件大小，界面直接读取当前尺寸和已缓存的透明度检测结果。翻转与旋转共用后台任务，翻转后保持缩放与平移位置。
+
+[导出控件](../../crates/glint-ui/src/viewer/export.rs)使用 CPUI 原生保存对话框，并保留当时的图片快照。按 Ctrl + S 或选择「另存为 PNG 副本」均可保存。查看器通过 `Ui::request_close` 请求关闭，让桌面层等待已确认的写入完成。
+
+[任务模块](../../crates/glint-app/src/task.rs)在首次处理图片时启动 Tokio，结果就绪后唤醒 CPUI。关闭查看器时取消接收结果，稍后完成的解码不会覆盖重新打开的窗口。队列上限和取消策略见[并发与退出规范](../development/concurrency.md#resident-image-tasks)。
+
+[图片操作](../../crates/glint-ui/src/viewer/actions.rs)将用户指令交给[图片工作线程](../../crates/glint-app/src/loader.rs)。CPUI 在界面线程与系统剪贴板交换图片，工作线程借助已有的 `cpui-render` PNG 模块编码或解码像素。该模块在 0.4.3 版中公开可用，但未在 Rustdoc 展示。升级 CPUI 时需核对接口、尺寸上限和透明度往返测试。CPUI 不返回系统剪贴板的写入结果。
+
+[查看器](../../crates/glint-ui/src/viewer.rs)将常用图标放在可拖动的 CPUI 标题栏，次要动作放入图标弹层。底部缩放栏在空闲 1.6 秒后淡出，移动指针或按 Tab 可唤回。缩小时按物理像素确定目标尺寸，优先复用匹配的 WIC 预览，其余尺寸由后台调用 CPUI 的 `scale_rgba` 做透明度加权的面积采样。[动效模块](../../crates/glint-ui/src/motion.rs)负责缩放过渡和工具栏的空闲计时。每次打开查看器窗口时读取 Windows 动画偏好。
+
+[玻璃效果模块](../../crates/glint-ui/src/viewer/glass.rs)为切图按钮和缩放栏提供相同的 CPUI 半透明渐变。仅在圆角控件内对显示中的图片做局部偏移采样，柔化背景，无需额外复制整幅图片。CPUI 0.4.3 将 `Frame::within_rounded` 标记为隐藏接口。升级时需复核物理像素裁剪坐标并运行 `glass_softens` 回归测试。
+
+运行 `cargo test --locked --release --workspace --lib zoom_cost -- --ignored --nocapture`，在 1920 × 1080 的离屏窗口中对比 4K 和 8K 图片。[测试](../../crates/glint-ui/src/viewer/tests.rs)先预热一轮，再以模拟的 60 Hz 时钟为每张图测量 96 帧缩放，随后在 100% 倍率下测量 96 次拖动。计时包含离屏快照，不含解码、桌面合成和显示延迟。
+
 ## 修改文案与测试
 
 在[英文资源](../../crates/glint-ui/locales/en-US.ftl)和[简体中文资源](../../crates/glint-ui/locales/zh-CN.ftl)中同步消息 ID 和变量。[i18n.rs](../../crates/glint-ui/src/i18n.rs) 首先注册英语作为回退语言。切换语言时同步窗口标题及托盘菜单。
