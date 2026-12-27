@@ -1,0 +1,40 @@
+[package]
+name = "glint-app"
+authors = ["sofiworker"]
+description = "Glint desktop screen capture and media tools"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "glint"
+path = "src/main.rs"
+
+[dependencies]
+cpui.workspace = true
+cpui-desktop.workspace = true
+glint-platform.workspace = true
+glint-ui.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
+
+[package.metadata.packager]
+product-name = "Glint"
+identifier = "io.github.sofiworker.glint"
+publisher = "sofiworker"
+category = "Utility"
+icons = ["assets/icon.png", "assets/glint.ico"]
+before-packaging-command = "cargo build --locked --release -p glint-app"
+resources = [
+    { src = "../../LICENSE", target = "LICENSE" },
+    { src = "../../target/THIRD-PARTY-LICENSES.html", target = "THIRD-PARTY-LICENSES.html" },
+]
+
+[package.metadata.packager.nsis]
+installer-icon = "assets/glint.ico"
+languages = ["English", "SimpChinese"]

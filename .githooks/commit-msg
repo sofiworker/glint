@@ -1,0 +1,2 @@
+#!/bin/sh
+exec bash scripts/git-policy.sh commit-msg "$1"

@@ -1,0 +1,16 @@
+app-name = Glint
+tray-open = Open Glint
+tray-quit = Quit
+resident = Running in the system tray
+tray-missing = The system tray is unavailable. Closing this window will quit Glint.
+preferences = Session preferences
+appearance = Appearance
+system = System
+light = Light
+dark = Dark
+language = Language
+capture = Screen capture
+supported = Supported by the system
+unsupported = Unavailable
+check-failed = Could not check support
+return-to-tray = Back to tray

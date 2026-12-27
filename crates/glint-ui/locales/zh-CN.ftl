@@ -1,0 +1,16 @@
+app-name = 拾光 · Glint
+tray-open = 打开拾光
+tray-quit = 退出
+resident = 已在系统托盘常驻
+tray-missing = 系统托盘不可用，关闭此窗口将退出拾光。
+preferences = 本次运行偏好
+appearance = 外观
+system = 跟随系统
+light = 浅色
+dark = 深色
+language = 界面语言
+capture = 屏幕捕获
+supported = 系统支持
+unsupported = 暂不可用
+check-failed = 无法检测系统支持情况
+return-to-tray = 收起到托盘

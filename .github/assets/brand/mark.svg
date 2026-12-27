@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>Glint</title>
+  <defs>
+    <clipPath id="frame">
+      <rect x="13" y="15" width="102" height="100" rx="23"/>
+    </clipPath>
+  </defs>
+  <g transform="rotate(-10 64 64)" clip-path="url(#frame)">
+    <path fill="#FF754B" d="M13 15H115V115H13Z"/>
+    <circle fill="#FFF7DD" cx="75" cy="49" r="20"/>
+    <g fill="#302866">
+      <path opacity=".62" d="M13 46C40 45 52 80 80 86L115 95V115H13Z"/>
+      <path d="M13 105C51 105 75 57 115 58V115H13Z"/>
+    </g>
+  </g>
+</svg>

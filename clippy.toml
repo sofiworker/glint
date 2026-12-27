@@ -1,0 +1,2 @@
+# Allow unwrap in test fixtures while keeping the lint active in production code.
+allow-unwrap-in-tests = true

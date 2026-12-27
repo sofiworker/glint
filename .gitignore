@@ -1,0 +1,8 @@
+/target/
+/.worktrees/
+.idea/
+.vscode/
+.run/
+*.log
+.DS_Store
+Thumbs.db
