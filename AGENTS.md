@@ -55,7 +55,9 @@ Read [Git conventions](docs/development/git-conventions.md) before editing or pe
 
 ## Verification and handoff
 
-After editing application code, UI resources, GUI tests or build inputs, run `./scripts/test-gui.ps1` from the root before handing work back, even when no commit is planned. The full locked workspace test command below also covers this suite. Check the result, fix regressions in scope, and rerun after the last change. Report unresolved failures. Do not wait for Git or assume the Codex Stop hook is trusted. Never regenerate an existing visual reference just to make a test pass. See [GUI regression checks](docs/development/testing.md#gui-regression-checks).
+After editing application code, UI resources, tests, local verification scripts or build inputs, run `./scripts/test-local.ps1` from the root before handing work back, even when no commit is planned. This runs the full locked workspace tests, including the offscreen GUI suite, then launches the [standalone desktop E2E suite](docs/development/testing.md#desktop-end-to-end-tests) on Windows. Keep desktop scenarios in `e2e/`. Never close a user's Glint instance to make the suite run. Report a blocked or untested desktop run explicitly.
+
+Use `./scripts/test-gui.ps1` to isolate [offscreen GUI checks](docs/development/testing.md#gui-regression-checks) and `./e2e/run.ps1` to isolate desktop checks. Check the result, fix regressions in scope, and rerun after the last change. Report unresolved failures. Do not wait for Git or assume the Codex Stop hook is trusted. Never regenerate an existing visual reference just to make a test pass.
 
 Add tests for behavior changes, including boundaries, failures, and regressions. Keep unit tests near the implementation and integration tests under the member's `tests/` directory. Run applicable checks from the repository root.
 

@@ -1,0 +1,118 @@
+# Run through run.ps1 so that the executable comes from the checkout under test.
+param([Parameter(Mandatory)][string]$Executable)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+. "$PSScriptRoot/windows.ps1"
+
+function New-TestPhoto([string]$Path, [int]$Width) {
+    $photo = [System.Drawing.Bitmap]::new($Width, 32)
+    try {
+        $photo.SetPixel(0, 0, [System.Drawing.Color]::Red)
+        $photo.SetPixel($Width - 1, 0, [System.Drawing.Color]::Lime)
+        $photo.SetPixel(0, 31, [System.Drawing.Color]::Blue)
+        $photo.SetPixel($Width - 1, 31, [System.Drawing.Color]::Yellow)
+        $photo.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $photo.Dispose()
+    }
+}
+
+function Assert-RotatedCopy([string]$Path) {
+    $photo = [System.Drawing.Bitmap]::new($Path)
+    try {
+        if ($photo.RawFormat.Guid -ne [System.Drawing.Imaging.ImageFormat]::Png.Guid -or
+            $photo.Width -ne 32 -or $photo.Height -ne 48) { throw 'Incorrect PNG type or dimensions.' }
+        if ($photo.GetPixel(0, 0).ToArgb() -ne [System.Drawing.Color]::Lime.ToArgb() -or
+            $photo.GetPixel(31, 0).ToArgb() -ne [System.Drawing.Color]::Yellow.ToArgb() -or
+            $photo.GetPixel(0, 47).ToArgb() -ne [System.Drawing.Color]::Red.ToArgb() -or
+            $photo.GetPixel(31, 47).ToArgb() -ne [System.Drawing.Color]::Blue.ToArgb() -or
+            $photo.GetPixel(1, 1).A -ne 0) { throw 'Incorrect rotation or transparency in PNG copy.' }
+    } finally {
+        $photo.Dispose()
+    }
+}
+
+function Test-ResidentSession {
+    Write-Output '[E2E 1/4] Select preferences, return to tray and reactivate the same instance'
+    Select-GlintOption 'English'
+    Select-GlintOption 'Dark'
+    Invoke-GlintButton 'Back to tray'
+    $null = Wait-GlintState 'preferences to close' { -not (Get-GlintWindows) }
+    Send-GlintLaunch
+    Assert-GlintOption 'English'
+    Assert-GlintOption 'Dark'
+    Invoke-GlintButton 'Back to tray'
+    $null = Wait-GlintState 'the resident tray session' { -not (Get-GlintWindows) }
+}
+
+function Test-ViewerExport {
+    Write-Output '[E2E 2/4] Open a relative path and navigate past an unreadable file'
+    $source = Join-Path $caseFolder 'Frame 10.png'
+    $copy = Join-Path $caseFolder 'export.png'
+    # Different dimensions catch a navigation that changes only the file label.
+    New-TestPhoto (Join-Path $caseFolder 'Frame 1.png') -Width 64
+    [IO.File]::WriteAllText((Join-Path $caseFolder 'Frame 2.jpg'), 'invalid JPEG')
+    New-TestPhoto $source -Width 48
+    $original = [IO.File]::ReadAllBytes($source)
+    Send-GlintLaunch '"Frame 1.png"'
+    $null = Wait-GlintControl Image 'Frame 1.png'
+    Invoke-GlintButton 'Next image'
+    $null = Wait-GlintControl Image 'Frame 10.png'
+
+    Write-Output '[E2E 3/4] Rotate left, check dimensions and save through the Windows dialog'
+    Invoke-GlintButton 'Rotate left'
+    Invoke-GlintButton 'Image information'
+    $null = Wait-GlintControl Text ("32 " + [char]0x00d7 + " 48 px")
+    Invoke-GlintButton 'Done'
+    Save-GlintCopy $copy
+    Assert-RotatedCopy $copy
+    if (-not [System.Linq.Enumerable]::SequenceEqual($original, [IO.File]::ReadAllBytes($source))) {
+        throw 'The source image changed.'
+    }
+
+    Write-Output '[E2E 4/4] Close the viewer, reopen the exported copy and quit'
+    Invoke-GlintButton 'Close viewer'
+    $null = Wait-GlintState 'the viewer to close' { -not (Get-GlintWindows) }
+    Send-GlintLaunch 'export.png'
+    $null = Wait-GlintControl Image 'export.png'
+    Invoke-GlintButton 'Close viewer'
+    $null = Wait-GlintState 'the reopened viewer to close' { -not (Get-GlintWindows) }
+    Send-GlintLaunch '--show'
+    Invoke-GlintButton 'Quit'
+    if (-not $app.WaitForExit(8000) -or $app.ExitCode -ne 0) { throw 'Glint did not quit cleanly.' }
+}
+
+# Single-instance forwarding is global. Never send commands to an existing user session.
+$mutex = [Threading.Mutex]::new($false, 'Local\GlintDesktopE2E')
+$locked = $false
+$app = $null
+$folder = $null
+try {
+    $locked = $mutex.WaitOne(0)
+    if (-not $locked) { throw 'Another Glint desktop test is running.' }
+    if (Get-Process -Name glint -ErrorAction SilentlyContinue) {
+        throw 'Glint is already running. Quit it before running desktop E2E.'
+    }
+    $parent = (Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName
+    $caseFolder = Join-Path $parent "glint-e2e-$([guid]::NewGuid())"
+    $folder = New-Item -ItemType Directory -Path $caseFolder
+    $app = Start-GlintProcess '--show'
+    Test-ResidentSession
+    Test-ViewerExport
+    Write-Output 'Glint desktop E2E passed.'
+} finally {
+    try {
+        Stop-TestProcess $app
+        if ($folder) {
+            $actual = (Resolve-Path -LiteralPath $folder.FullName).ProviderPath
+            if ($actual -ne $caseFolder -or $folder.Parent.FullName -ne $parent.TrimEnd('\')) {
+                throw 'Unexpected E2E temporary directory.'
+            }
+            Remove-Item -LiteralPath $actual -Recurse -Force
+        }
+    } finally {
+        if ($locked) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}

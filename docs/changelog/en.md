@@ -6,6 +6,7 @@
 
 ### Desktop
 
+- Correct the display of mirrored JPEGs with EXIF orientation 5 or 7.
 - Open **Image information** with Ctrl + I. Flip horizontally or vertically with Ctrl + Shift + H or V. Copy and PNG export use the transformed pixels.
 - Check opacity in blocks during loading and finish zoom transitions once all four edges are within half a display pixel of their targets.
 - Save a rotated or pasted image as a new PNG with Ctrl + S. Existing files remain unchanged. Closing the viewer or quitting waits for confirmed writes.

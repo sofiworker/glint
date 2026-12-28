@@ -2,6 +2,6 @@
 set -e
 bash scripts/git-policy.sh pre-commit
 if command -v powershell.exe >/dev/null 2>&1; then
-    exec powershell.exe -NoProfile -NonInteractive -File scripts/test-gui.ps1 -Staged
+    exec powershell.exe -NoProfile -NonInteractive -File scripts/test-local.ps1 -Staged
 fi
-exec pwsh -NoProfile -NonInteractive -File scripts/test-gui.ps1 -Staged
+exec pwsh -NoProfile -NonInteractive -File scripts/test-local.ps1 -Staged

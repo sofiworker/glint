@@ -154,9 +154,23 @@ fn dark_high_dpi_menu_fits_and_dismisses() {
 #[test]
 fn localized_fullscreen_controls_survive_the_layout_breakpoint() {
     let _locale = locale("zh-CN");
-    for width in [360, 559, 560, 960] {
+    for (width, wide) in [(360, false), (559, false), (560, true), (960, true)] {
         let mut h = scene(Setup::new().size(width, 360).scale(1.25));
         check_buttons(&h, width as f32, 360.);
+        for name in ["复制图片", "图片信息"] {
+            assert_eq!(
+                h.find(Role::Button, name).is_some(),
+                wide,
+                "unexpected visibility of {name} at width {width}"
+            );
+        }
+        let canvas = h.get(Role::Image, "Coast 02.png").rect();
+        let fullscreen = h.get(Role::Button, "全屏").rect();
+        assert_eq!(
+            fullscreen.bottom() <= canvas.y,
+            wide,
+            "unexpected full screen button location at width {width}"
+        );
         h.click(Role::Button, "全屏");
         h.settle();
         check_buttons(&h, width as f32, 360.);

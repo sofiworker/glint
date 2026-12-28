@@ -660,18 +660,11 @@ fn filtered_pixels_follow_dpi_ignore_late_frames_and_never_replace_the_source() 
     assert_eq!(smaller.size, PixelSize::new(960, 540).unwrap());
     h.app
         .finish_resize(&job.source, RgbaImage::allocate(job.size).unwrap());
-    assert_eq!(
-        h.app
-            .photo
-            .as_ref()
-            .unwrap()
-            .raster
-            .pixels
-            .as_ref()
-            .unwrap()
-            .size(),
-        job.size
-    );
+    // The late frame has the same size as the cached red frame, but is transparent.
+    let photo = h.app.photo.as_ref().unwrap();
+    let cached = photo.raster.pixels.as_ref().unwrap();
+    assert_eq!(cached.size(), job.size);
+    assert_eq!(&cached.pixels()[..4], &[255, 0, 0, 255]);
     h.app.finish(Ok(ImageResult::Flipped(
         job.source.flipped(Flip::Horizontal).unwrap(),
     )));

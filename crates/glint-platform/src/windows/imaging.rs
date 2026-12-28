@@ -119,12 +119,14 @@ pub fn decode_progressive(
         2 => WICBitmapTransformFlipHorizontal,
         3 => WICBitmapTransformRotate180,
         4 => WICBitmapTransformFlipVertical,
+        // With WIC's 90° turn, a vertical flip reflects across the main diagonal
+        // (EXIF 5) and a horizontal flip across the opposite diagonal (EXIF 7).
         5 => WICBitmapTransformOptions(
-            WICBitmapTransformRotate90.0 | WICBitmapTransformFlipHorizontal.0,
+            WICBitmapTransformRotate90.0 | WICBitmapTransformFlipVertical.0,
         ),
         6 => WICBitmapTransformRotate90,
         7 => WICBitmapTransformOptions(
-            WICBitmapTransformRotate90.0 | WICBitmapTransformFlipVertical.0,
+            WICBitmapTransformRotate90.0 | WICBitmapTransformFlipHorizontal.0,
         ),
         8 => WICBitmapTransformRotate270,
         _ => WICBitmapTransformRotate0,

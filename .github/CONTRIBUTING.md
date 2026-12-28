@@ -29,7 +29,7 @@ Follow the reading order in [AGENTS.md](../AGENTS.md). Consult the [Rust develop
 
 ## Before review
 
-Run `./scripts/test-gui.ps1` after code changes, even without a commit. See [GUI regression checks](../docs/development/testing.md#gui-regression-checks) for Codex hook review, local snapshots and CI differences.
+Run `./scripts/test-local.ps1` after code changes, even without a commit. This runs workspace tests and, on Windows, launches Glint on the interactive desktop. Quit any existing Glint session first. Run `./e2e/run.ps1` for desktop scenarios alone or `./scripts/test-gui.ps1` for offscreen GUI checks. See [local verification](../docs/development/testing.md#local-verification) for Codex Stop and Git hook setup.
 
 ```powershell
 cargo fmt --all --check

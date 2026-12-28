@@ -13,6 +13,30 @@ cargo doc --workspace --no-deps --locked
 
 `--all-targets` includes Cargo targets such as libraries, binaries, and examples for the current platform. Run documentation examples separately and build the documentation to check API links. Test supported feature combinations when optional features change. For native or performance changes, run `cargo build --workspace --release --locked` and exercise the affected paths.
 
+## Local verification
+
+Run [the local checks](../../scripts/test-local.ps1) from the root after the last change. The first stage runs the locked workspace tests including CPUI snapshots with recording disabled. On Windows, the second stage runs the separate desktop suite. A failure stops the run. Other operating systems report that desktop checks are unavailable.
+
+| Command | Scope |
+| --- | --- |
+| `./scripts/test-local.ps1` | Working tree, including new files |
+| `./scripts/test-local.ps1 -Staged` | Proposed commit, without creating a commit |
+| `./e2e/run.ps1` | Real Windows application only |
+| `./e2e/run.ps1 -Release` | Same desktop scenarios against the optimized executable |
+| `./scripts/test-gui.ps1` | CPUI offscreen interactions and snapshots only |
+
+- **Agent handoff.** Review the [Codex Stop hook](../../.codex/hooks.json) in Settings → Hooks or the CLI's `/hooks` before first use and after definition changes. [Hook trust](https://developers.openai.com/codex/hooks/) is separate from project trust. Pending source, test, hook or build changes trigger the working-tree run. On failure the hook requests one continuation. Inspect `target/local-stop.log`, correct the problem and rerun manually. The continuation guard prevents loops.
+- **Pre-commit.** Follow [local Git setup](git-conventions.md#local-checks) to enable the [hook](../../.githooks/pre-commit) in each clone. It checks Git policy first. When relevant files have unstaged or untracked changes, the local runner exports the index under `target/` and builds both stages using `target/local-index-build/`. Include the E2E scripts and fixtures in the proposed change. The runner removes the export after testing and leaves the index and working files intact. A nonzero exit blocks the commit.
+- **Windows CI.** The hosted workflow runs the workspace and offscreen checks. Record the interactive desktop result separately.
+
+## Desktop end-to-end tests
+
+Use an interactive Windows desktop with a functioning system tray and Windows PowerShell 5.1. Quit Glint first and avoid launching it during the run. The [entry point](../../e2e/run.ps1) asks Cargo for the path of the built `glint.exe`. Test windows and the native save dialog appear briefly. The suite refuses to take over an existing Glint session. A missing desktop, timeout or failed assertion fails the Windows check.
+
+The [scenarios](../../e2e/scenarios.ps1) change language and theme, return to the tray and reactivate the resident process. A second launch forwards a relative filename containing a space. The viewer navigates past a corrupt JPEG, rotates a transparent image, shows the new dimensions and saves a copy through the Windows dialog. The suite checks the PNG format, dimensions, corner pixels and transparency and compares the original file byte for byte. It then closes the viewer, reopens the copy and checks that Quit ends the process successfully.
+
+Keep new user flows in `e2e/scenarios.ps1` and process and accessibility helpers in [windows.ps1](../../e2e/windows.ps1). Use named UI Automation controls scoped to the test process and wait for observable results with a deadline. Use synthetic files in the per-run temporary directory. Keep the clipboard, screenshots and user files out of the suite. Cleanup stops only processes started by the run and removes its temporary directory.
+
 ## GUI regression checks
 
 From the repository root, run the same [PowerShell script](../../scripts/test-gui.ps1) used by the Windows workflow. It runs `cargo test --locked -p glint-ui --all-targets --no-fail-fast` with snapshot recording disabled. It needs no interactive desktop or running Glint process.
@@ -21,11 +45,9 @@ From the repository root, run the same [PowerShell script](../../scripts/test-gu
 ./scripts/test-gui.ps1
 ```
 
-- **Agent handoff.** Run after code changes even if no commit is planned. The [project Stop hook](../../.codex/hooks.json) checks for pending tracked, staged and new files under `crates/` or relevant build inputs. Review and trust it in Codex Settings → Hooks or the CLI's `/hooks` before first use and after definition changes. [Codex hook trust](https://developers.openai.com/codex/hooks/) is separate from trusting a project. A failed check requests one continuation. Read `target/gui-stop.log`, fix the issue and rerun manually. The continuation guard prevents loops.
-- **Pre-commit.** The [hook](../../.githooks/pre-commit) runs after the Git policy checks. If relevant files are partially staged or untracked, `-Staged` exports the index to a temporary directory under `target/` and uses a separate Cargo cache in `target/gui-index-build/`. The export is deleted after testing. A nonzero exit stops the commit. No files are stashed or staged.
-- **Windows CI.** The GUI step runs before the other workspace tests. On visual failure, download `windows-gui-differences` within seven days. A compile error or interaction failure may produce only console diagnostics.
+The CI GUI step runs before the other workspace tests. On visual failure, download `windows-gui-differences` within seven days. A compile error or interaction failure may produce only console diagnostics.
 
-The [viewer integration tests](../../crates/glint-ui/tests/viewer_gui.rs) use a synthetic image, deterministic CPUI time, and named accessibility controls. Check light and dark appearance, 100%, 125% and 150% scale, the 560-pixel breakpoint, fullscreen recovery and navigation after failure. English Windows frames use exact PNG comparisons. Chinese controls are checked by role and localized name. The built-in test fonts lack Chinese glyphs. Native WIC, tray and file dialogs still need separate Windows checks.
+The [viewer integration tests](../../crates/glint-ui/tests/viewer_gui.rs) use a synthetic image, deterministic CPUI time, and named accessibility controls. Check light and dark appearance, 100%, 125% and 150% scale, the 560-pixel breakpoint, fullscreen recovery and navigation after failure. English Windows frames use exact PNG comparisons. Chinese controls are checked by role and localized name. The built-in test fonts lack Chinese glyphs. Use the [desktop suite](#desktop-end-to-end-tests) for the resident process, WIC and native save dialog.
 
 Compare `*.new.png` and the red marks in `*.diff.png` with the [reviewed references](../../crates/glint-ui/tests/snapshots/windows/). Never commit generated differences. For an intentional design change, inspect the new frame first, then record only the affected case in a separate shell. Replace the test name as needed. Rerun the normal suite and review the reference change.
 
