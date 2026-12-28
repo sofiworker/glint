@@ -2,6 +2,7 @@
 /crates/glint-ui/tests/snapshots/**/*.new.png
 /crates/glint-ui/tests/snapshots/**/*.diff.png
 /.worktrees/
+/.codex/
 .idea/
 .vscode/
 .run/

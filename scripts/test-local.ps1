@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath "$PSScriptRoot/..").FullName
 $inputs = @(
     'crates', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo',
-    'e2e', 'scripts/test-gui.ps1', 'scripts/test-local.ps1', '.githooks/pre-commit', '.codex/hooks.json'
+    'e2e', 'scripts/test-gui.ps1', 'scripts/test-local.ps1', '.githooks/pre-commit'
 )
 
 function Invoke-StopChecks {
