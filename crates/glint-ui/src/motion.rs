@@ -19,7 +19,7 @@ pub fn reduce_motion(options: &mut Options) {
 pub(crate) struct Toolbar {
     last_active: Option<Duration>,
     pointer: Option<(f32, f32)>,
-    pub(crate) zoom_opacity: f32,
+    pub(crate) bar_opacity: f32,
     pub(crate) arrow_opacity: f32,
     pub(crate) bounds: Option<cpui::Rect>,
     pub(crate) arrows: Option<[cpui::Rect; 2]>,
@@ -37,6 +37,10 @@ impl Toolbar {
             .arrows
             .zip(input.pointer)
             .is_some_and(|(rects, (x, y))| rects.iter().any(|rect| rect.contains(x, y)));
+        let on_bar = self
+            .bounds
+            .zip(input.pointer)
+            .is_some_and(|(rect, (x, y))| rect.contains(x, y));
         let pinned = menu_open || (input.down && !on_arrow);
         if pinned || (moved && !on_arrow) || input.keys.contains(&Key::Tab) {
             self.last_active = Some(now);
@@ -46,7 +50,7 @@ impl Toolbar {
         if visible && !pinned {
             ui.request_repaint_after(IDLE - elapsed);
         }
-        self.zoom_opacity = ui.animate("viewer-toolbar", if visible { 1. } else { 0. });
+        self.bar_opacity = ui.animate("viewer-toolbar", if visible || on_bar { 1. } else { 0. });
         self.arrow_opacity = ui.animate(
             "viewer-navigation",
             if visible || on_arrow { 1. } else { 0. },

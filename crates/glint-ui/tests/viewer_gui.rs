@@ -25,7 +25,7 @@ impl App for Window {
 }
 
 fn scene(setup: Setup) -> Harness<Window> {
-    // The synthetic stripes cross all three glass controls without opening a user photo.
+    // Synthetic stripes cross all three floating controls without opening a user photo.
     let size = PixelSize::new(720, 440).expect("nonzero fixture dimensions");
     let mut image = RgbaImage::allocate(size).expect("the fixture fits the image budget");
     let palette = [
@@ -144,11 +144,54 @@ fn dark_high_dpi_menu_fits_and_dismisses() {
     narrow.click(Role::Button, "More actions");
     narrow.settle();
     narrow.get(Role::Button, "Flip vertically");
+    let previous = narrow.get(Role::Button, "Previous image").rect();
+    assert!(narrow.get(Role::Button, "Rotate right").rect().x > previous.right());
     #[cfg(windows)]
     narrow.assert_snapshot("viewer-dark-menu-150");
     assert!(!narrow.key(Key::Escape).request_close);
     narrow.settle();
     assert!(narrow.find(Role::Button, "Flip vertically").is_none());
+}
+
+#[test]
+fn crop_controls_fit_and_copy_the_selected_pixels() {
+    let _locale = locale("en-US");
+    let mut h = scene(
+        Setup::new()
+            .size(720, 480)
+            .theme(Theme::dark())
+            .motion(false),
+    );
+    h.click(Role::Button, "Crop");
+    h.settle();
+    h.get(Role::Label, "720 × 440 px");
+    h.click(Role::Button, "Square crop");
+    h.move_to((360., 240.));
+    h.advance(Duration::from_secs(3));
+    h.settle();
+    check_buttons(&h, 720., 480.);
+    h.get(Role::Label, "440 × 440 px");
+    #[cfg(windows)]
+    h.assert_snapshot("viewer-dark-crop");
+    h.resize(360, 260);
+    h.settle();
+    check_buttons(&h, 360., 260.);
+    h.get(Role::Label, "440 × 440 px");
+    h.click(Role::Button, "Apply");
+    let Some(ImageRequest::Crop(source, region)) = h.app.request.take() else {
+        panic!("applying the crop must dispatch a worker request");
+    };
+    assert_eq!((region.x, region.y), (140, 0));
+    assert_eq!(region.size, PixelSize::new(440, 440).unwrap());
+    let cropped = source.cropped(region).unwrap();
+    h.app.viewer.finish(Ok(ImageResult::Cropped(cropped)));
+    h.settle();
+    h.shortcut(cpui::Shortcut::command('c'));
+    let Some(ImageRequest::Copy(saved)) = h.app.request.take() else {
+        panic!("copy should use the cropped photo");
+    };
+    assert_eq!(saved.size(), region.size);
+    assert_eq!(&saved.pixels()[..4], &source.pixels()[560..564]);
 }
 
 #[test]
@@ -165,16 +208,21 @@ fn localized_fullscreen_controls_survive_the_layout_breakpoint() {
             );
         }
         let canvas = h.get(Role::Image, "Coast 02.png").rect();
-        let fullscreen = h.get(Role::Button, "全屏").rect();
-        assert_eq!(
-            fullscreen.bottom() <= canvas.y,
-            wide,
-            "unexpected full screen button location at width {width}"
-        );
+        let zoom = h.get(Role::Button, "放大").rect();
+        for name in ["向左旋转", "裁剪", "适应窗口", "全屏"] {
+            let button = h.get(Role::Button, name).rect();
+            assert_eq!(
+                button.y, zoom.y,
+                "unexpected {name} location at width {width}"
+            );
+            assert!(button.y > canvas.y + canvas.h * 0.75);
+        }
         h.click(Role::Button, "全屏");
         h.settle();
         check_buttons(&h, width as f32, 360.);
         h.get(Role::Button, "退出全屏");
+        h.get(Role::Button, "裁剪");
+        h.get(Role::Button, "向左旋转");
         h.move_to((150., 90.));
         h.advance(Duration::from_secs(2));
         h.settle();

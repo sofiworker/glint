@@ -28,6 +28,14 @@ impl PixelSize {
     }
 }
 
+/// A nonempty region in source pixels, measured from the top left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CropRect {
+    pub x: u32,
+    pub y: u32,
+    pub size: PixelSize,
+}
+
 /// Source container identified by the decoder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageFormat {
@@ -96,6 +104,33 @@ impl RgbaImage {
             .map_err(std::io::Error::other)?;
         pixels.resize(len, 0);
         Self::from_pixels(size, pixels)
+    }
+
+    /// Copies a region without resampling or changing the original.
+    ///
+    /// # Errors
+    /// Rejects regions outside the source and reports allocation failures.
+    pub fn cropped(&self, region: CropRect) -> std::io::Result<Self> {
+        let CropRect { x, y, size } = region;
+        if size.width.get() > self.size.width.get().saturating_sub(x)
+            || size.height.get() > self.size.height.get().saturating_sub(y)
+        {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let mut out = Self::allocate(size)?;
+        let stride = self.size.width.get() as usize * 4;
+        let start = x as usize * 4;
+        let width = size.width.get() as usize * 4;
+        let rows = self.pixels.chunks_exact(stride).skip(y as usize);
+        for (src, dst) in rows.zip(out.pixels.chunks_exact_mut(width)) {
+            dst.copy_from_slice(&src[start..start + width]);
+        }
+        if self.is_known_opaque() {
+            out.opaque = Some(true);
+        } else {
+            out.refresh_opacity();
+        }
+        Ok(out)
     }
 
     /// Rotates all pixels, including alpha, without changing the original.
@@ -202,6 +237,45 @@ impl RgbaImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crop_copies_exact_rows_rechecks_alpha_and_rejects_outside_bounds() {
+        let pixels: Vec<_> = (0..9)
+            .flat_map(|n| [n, 7, 8, if n == 4 { 31 } else { 255 }])
+            .collect();
+        let mut image =
+            RgbaImage::from_pixels(PixelSize::new(3, 3).unwrap(), pixels.clone()).unwrap();
+        image.refresh_opacity();
+        let region = CropRect {
+            x: 1,
+            y: 1,
+            size: PixelSize::new(2, 2).unwrap(),
+        };
+        let crop = image.cropped(region).unwrap();
+        assert_eq!(crop.size(), region.size);
+        assert_eq!(crop.pixels(), [&pixels[16..24], &pixels[28..36]].concat());
+        assert_eq!(crop.has_transparency(), Some(true));
+        let corner = image
+            .cropped(CropRect {
+                x: 2,
+                y: 2,
+                size: PixelSize::new(1, 1).unwrap(),
+            })
+            .unwrap();
+        assert_eq!(corner.pixels(), &pixels[32..]);
+        assert!(corner.is_known_opaque());
+        for (x, y) in [(2, 1), (1, 2), (u32::MAX, 0), (0, u32::MAX)] {
+            assert_eq!(
+                image
+                    .cropped(CropRect { x, y, ..region })
+                    .err()
+                    .unwrap()
+                    .kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+        }
+        assert_eq!(image.pixels(), pixels);
+    }
 
     #[test]
     fn flips_move_complete_pixels_and_are_their_own_inverse() {

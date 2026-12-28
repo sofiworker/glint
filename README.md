@@ -23,7 +23,7 @@
   </picture>
 </p>
 
-Glint is being built for screen recording and video editing, screenshot redaction, and viewing and editing images. **The image viewer opens PNG, JPEG and BMP, shows image details and lets you rotate, flip and save PNG copies.** Screenshot capture, redaction, recording and video playback are still in development.
+Glint is being built for screen recording and video editing, screenshot redaction, and viewing and editing images. **The image viewer opens PNG, JPEG and BMP, shows image details and lets you rotate, crop, flip and save PNG copies.** Screenshot capture, redaction, recording and video playback are still in development.
 
 ## Features
 
@@ -34,25 +34,28 @@ Glint is being built for screen recording and video editing, screenshot redactio
 
 ## Image controls
 
-The top bar keeps Open, Save PNG copy, Rotate left and More actions visible. Wider windows also show Copy, Image information and full screen. Hover over an icon for its name. The zoom controls fade after 1.6 seconds of inactivity.
+The title bar keeps Open, Save PNG copy and More actions visible. Wider windows also show Copy and Image information. The bottom toolbar groups Rotate left and Crop, zoom controls, Fit and Full screen. Hover over it to keep it visible. It fades after 1.6 seconds away from the controls.
 
-Browse PNG, JPEG and BMP files with the arrow buttons or the Left and Right keys. The arrows sit midway along the left and right edges of the canvas in every window size. Hover over either arrow to keep navigation visible while the zoom bar fades. Names sort in numeric order and wrap at both ends. Repeated presses update the destination during loading. Large JPEGs can display a preview before the full image is ready for editing.
+Browse PNG, JPEG and BMP files with the arrow buttons or the Left and Right keys. The arrows sit midway along the left and right edges of the canvas in every window size. Hover over either arrow to keep navigation visible while the bottom toolbar fades. Names sort in numeric order and wrap at both ends. Repeated presses update the destination during loading. Large JPEGs can display a preview before the full image is ready for editing.
 
 | Shortcut | Action |
 | --- | --- |
 | ← / → | Previous or next file |
 | Shift + ← / →, ↑ / ↓ | Pan a zoomed image |
 | Ctrl + R / Ctrl + Shift + R | Rotate right or left by 90° |
+| Ctrl + Shift + C | Start cropping. Press Enter to apply or Esc to cancel. |
 | Ctrl + Shift + H / Ctrl + Shift + V | Flip horizontally or vertically |
 | Ctrl + I | Show image information. Press Esc to dismiss the panel. |
-| Ctrl + S | Save the entire image in its current orientation as a new PNG |
-| Ctrl + C | Copy the full image in the displayed orientation |
+| Ctrl + S | Save the edited image as a new PNG |
+| Ctrl + C | Copy the edited image at its current pixel dimensions |
 | Ctrl + V | Open a clipboard image from the viewer or preferences |
 | Ctrl + 0 / Ctrl + 1 | Fit the window or view at 100% |
 
 Image information shows the source format, current pixel dimensions, transparency and decoded pixel memory. For files it also shows the folder and file size when available.
 
-Rotations and flips stay in memory until you switch images or close the viewer. To keep a copy, press **Ctrl + S** and choose a new filename. Glint adds `.png` if you omit the extension and never replaces an existing file. You can also save images pasted from the tray. Closing the viewer or quitting waits for a confirmed save to finish.
+Select **Crop** and drag across the photo to mark a region, or choose **1:1** for a centered square. Drag the edges or corners to resize and the interior to move the selection. Arrow keys move it one pixel at a time. Hold Shift with the arrows to adjust the right or bottom edge. The toolbar shows the selected dimensions in source pixels.
+
+Rotations, crops and flips stay in memory until you switch images or close the viewer. To keep a copy, press **Ctrl + S** and choose a new filename. Glint adds `.png` if you omit the extension and never replaces an existing file. You can also save images pasted from the tray. Closing the viewer or quitting waits for a confirmed save to finish.
 
 ## Getting started
 

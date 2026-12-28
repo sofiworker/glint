@@ -18,7 +18,7 @@ Check [CPUI components](https://cpui.io/components/) and examples for the locked
 
 ## Viewer commands
 
-Keep frequent commands directly accessible in a desktop window. Group secondary commands in a popover and retain localized names and tooltips for icon buttons. Keep keyboard bindings in the guide. Place previous and next controls at the vertical midpoint of opposite canvas edges at all window sizes. Keep them available for repeated clicks while hovered, independently of the zoom bar's idle fade. See [Windows command bars](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/command-bar) and [Apple toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars).
+Keep file actions in the viewer title bar. Group editing, zoom and display controls in the bottom toolbar. Match its background and navigation buttons to the window theme. Keep the toolbar visible while hovered and crop controls visible throughout selection. Group secondary commands in a popover and retain localized names and tooltips for icon buttons. Keep keyboard bindings in the guide. Place previous and next controls at the vertical midpoint of opposite canvas edges at all window sizes. Keep them available for repeated clicks while hovered, independently of the toolbar's idle fade. See [Windows command bars](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/command-bar) and [Apple toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars).
 
 ## Acceptance
 

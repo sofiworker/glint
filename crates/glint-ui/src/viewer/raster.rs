@@ -16,10 +16,8 @@ pub(super) struct Raster {
 }
 
 impl Raster {
-    pub(super) fn schedule(&mut self, ui: &mut Ui<'_>, layout: Layout, source: PixelSize) {
-        let target = physical_size(layout, ui.scale_factor());
-        if target == source
-            || layout.zoom >= 1.
+    pub(super) fn schedule(&mut self, ui: &mut Ui<'_>, target: PixelSize, source: PixelSize) {
+        if !downscaled(target, source)
             || self.requested == Some(target)
             || source.width.get().max(source.height.get()) > 65_536
         {
@@ -33,15 +31,26 @@ impl Raster {
     }
 }
 
+pub(super) fn downscaled(target: PixelSize, source: PixelSize) -> bool {
+    target.width < source.width || target.height < source.height
+}
+
 // Snap the origin and size separately. Rounding both edges independently can
 // add a pixel during panning and force a second nearest-neighbor resample.
-pub(super) fn physical_size(layout: Layout, scale: f32) -> PixelSize {
-    let (_, _, w, h) = layout.bounds;
-    PixelSize::new(
-        (w * scale).round().max(1.) as u32,
-        (h * scale).round().max(1.) as u32,
+pub(super) fn placement(canvas: Rect, bounds: (f32, f32, f32, f32), dpi: f32) -> (Rect, PixelSize) {
+    let (x, y, w, h) = bounds;
+    let extent = PixelSize::new(
+        (w * dpi).round().max(1.) as u32,
+        (h * dpi).round().max(1.) as u32,
     )
-    .expect("each displayed axis covers at least one pixel")
+    .expect("each displayed axis covers at least one pixel");
+    let image = Rect::new(
+        ((canvas.x + x) * dpi).round() / dpi,
+        ((canvas.y + y) * dpi).round() / dpi,
+        extent.width.get() as f32 / dpi,
+        extent.height.get() as f32 / dpi,
+    );
+    (image, extent)
 }
 
 impl Viewer {

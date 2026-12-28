@@ -12,6 +12,9 @@ function New-TestPhoto([string]$Path, [int]$Width) {
         $photo.SetPixel($Width - 1, 0, [System.Drawing.Color]::Lime)
         $photo.SetPixel(0, 31, [System.Drawing.Color]::Blue)
         $photo.SetPixel($Width - 1, 31, [System.Drawing.Color]::Yellow)
+        # These become opposite corners of the centered square after rotation.
+        $photo.SetPixel($Width - 9, 0, [System.Drawing.Color]::Magenta)
+        $photo.SetPixel(8, 31, [System.Drawing.Color]::Cyan)
         $photo.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
     } finally {
         $photo.Dispose()
@@ -33,8 +36,27 @@ function Assert-RotatedCopy([string]$Path) {
     }
 }
 
+function Test-SquareCrop {
+    Write-Output '[E2E 5/5] Crop the reopened copy, save it and verify the selected pixels'
+    $path = Join-Path $caseFolder 'square.png'
+    Invoke-GlintButton 'Crop'
+    Invoke-GlintButton 'Square crop'
+    $null = Wait-GlintControl Text ("32 " + [char]0x00d7 + " 32 px")
+    Invoke-GlintButton 'Apply'
+    Save-GlintCopy $path
+    $photo = [System.Drawing.Bitmap]::new($path)
+    try {
+        if ($photo.Width -ne 32 -or $photo.Height -ne 32 -or
+            $photo.GetPixel(0, 0).ToArgb() -ne [System.Drawing.Color]::Magenta.ToArgb() -or
+            $photo.GetPixel(31, 31).ToArgb() -ne [System.Drawing.Color]::Cyan.ToArgb() -or
+            $photo.GetPixel(16, 16).A -ne 0) { throw 'Incorrect square crop or transparency.' }
+    } finally {
+        $photo.Dispose()
+    }
+}
+
 function Test-ResidentSession {
-    Write-Output '[E2E 1/4] Select preferences, return to tray and reactivate the same instance'
+    Write-Output '[E2E 1/5] Select preferences, return to tray and reactivate the same instance'
     Select-GlintOption 'English'
     Select-GlintOption 'Dark'
     Invoke-GlintButton 'Back to tray'
@@ -47,7 +69,7 @@ function Test-ResidentSession {
 }
 
 function Test-ViewerExport {
-    Write-Output '[E2E 2/4] Open a relative path and navigate past an unreadable file'
+    Write-Output '[E2E 2/5] Open a relative path and navigate past an unreadable file'
     $source = Join-Path $caseFolder 'Frame 10.png'
     $copy = Join-Path $caseFolder 'export.png'
     # Different dimensions catch a navigation that changes only the file label.
@@ -60,7 +82,7 @@ function Test-ViewerExport {
     Invoke-GlintButton 'Next image'
     $null = Wait-GlintControl Image 'Frame 10.png'
 
-    Write-Output '[E2E 3/4] Rotate left, check dimensions and save through the Windows dialog'
+    Write-Output '[E2E 3/5] Rotate left, check dimensions and save through the Windows dialog'
     Invoke-GlintButton 'Rotate left'
     Invoke-GlintButton 'Image information'
     $null = Wait-GlintControl Text ("32 " + [char]0x00d7 + " 48 px")
@@ -71,11 +93,16 @@ function Test-ViewerExport {
         throw 'The source image changed.'
     }
 
-    Write-Output '[E2E 4/4] Close the viewer, reopen the exported copy and quit'
+    Write-Output '[E2E 4/5] Close the viewer and reopen the exported copy'
     Invoke-GlintButton 'Close viewer'
     $null = Wait-GlintState 'the viewer to close' { -not (Get-GlintWindows) }
     Send-GlintLaunch 'export.png'
     $null = Wait-GlintControl Image 'export.png'
+    $beforeCrop = [IO.File]::ReadAllBytes($copy)
+    Test-SquareCrop
+    if (-not [System.Linq.Enumerable]::SequenceEqual($beforeCrop, [IO.File]::ReadAllBytes($copy))) {
+        throw 'Cropping changed the reopened file.'
+    }
     Invoke-GlintButton 'Close viewer'
     $null = Wait-GlintState 'the reopened viewer to close' { -not (Get-GlintWindows) }
     Send-GlintLaunch '--show'

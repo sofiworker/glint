@@ -27,9 +27,11 @@
 
 [图片操作](../../crates/glint-ui/src/viewer/actions.rs)将用户指令交给[图片工作线程](../../crates/glint-app/src/loader.rs)。CPUI 在界面线程与系统剪贴板交换图片，工作线程借助已有的 `cpui-render` PNG 模块编码或解码像素。该模块在 0.4.3 版中公开可用，但未在 Rustdoc 展示。升级 CPUI 时需核对接口、尺寸上限和透明度往返测试。CPUI 不返回系统剪贴板的写入结果。
 
-[查看器](../../crates/glint-ui/src/viewer.rs)将常用图标放在可拖动的 CPUI 标题栏，次要动作放入图标弹层。底部缩放栏在空闲 1.6 秒后淡出，移动指针或按 Tab 可唤回。缩小时按物理像素确定目标尺寸，优先复用匹配的 WIC 预览，其余尺寸由后台调用 CPUI 的 `scale_rgba` 做透明度加权的面积采样。[动效模块](../../crates/glint-ui/src/motion.rs)负责缩放过渡和工具栏的空闲计时。每次打开查看器窗口时读取 Windows 动画偏好。
+[查看器](../../crates/glint-ui/src/viewer.rs)将文件操作放在可拖动的标题栏，向左旋转、裁剪、缩放、适应窗口和全屏放在底部工具栏。工具栏在鼠标悬停时保持可见，移开并空闲 1.6 秒后淡出，移动指针或按 Tab 可唤回。缩小时按物理像素确定目标尺寸，优先复用匹配的 WIC 预览，其余尺寸由后台调用 CPUI 的 `scale_rgba` 做透明度加权的面积采样。[动效模块](../../crates/glint-ui/src/motion.rs)负责缩放过渡和工具栏的空闲计时。每次打开查看器窗口时读取 Windows 动画偏好。
 
-[玻璃效果模块](../../crates/glint-ui/src/viewer/glass.rs)为切图按钮和缩放栏提供相同的 CPUI 半透明渐变。仅在圆角控件内对显示中的图片做局部偏移采样，柔化背景，无需额外复制整幅图片。CPUI 0.4.3 将 `Frame::within_rounded` 标记为隐藏接口。升级时需复核物理像素裁剪坐标并运行 `glass_softens` 回归测试。
+[悬浮控件](../../crates/glint-ui/src/viewer/actions.rs)使用当前窗口的背景色，不透明度为 94%，边框和图标颜色也跟随窗口主题。翻页按钮和编辑工具栏共用这一样式。
+
+[裁剪画布](../../crates/glint-ui/src/viewer/crop.rs)用原图像素记录非空选区，与普通画布共用缩图缓存和像素对齐方式，并在图片下方留出操作空间。取消裁剪会恢复先前的视图。应用时，后台任务接收选区和原始 RGBA 缓冲区，由核心模块校验边界并逐行复制选中的像素。
 
 运行 `cargo test --locked --release --workspace --lib zoom_cost -- --ignored --nocapture`，在 1920 × 1080 的离屏窗口中对比 4K 和 8K 图片。[测试](../../crates/glint-ui/src/viewer/tests.rs)先预热一轮，再以模拟的 60 Hz 时钟为每张图测量 96 帧缩放，随后在 100% 倍率下测量 96 次拖动。计时包含离屏快照，不含解码、桌面合成和显示延迟。
 

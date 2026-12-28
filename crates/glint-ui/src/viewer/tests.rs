@@ -89,6 +89,91 @@ fn clipboard_info_at_minimum_size_has_no_file_details() {
 }
 
 #[test]
+fn crop_drag_resize_and_keyboard_adjustment_use_source_pixels() {
+    let _locale = i18n::test_locale("en-US");
+    let app = Commands {
+        viewer: viewer(false).app,
+        request: None,
+        clipboard: None,
+    };
+    let mut h = Harness::with(Setup::new().size(832, 600).scale(1.5).motion(false), app);
+    h.settle();
+    h.click(Role::Button, "Crop");
+    h.settle();
+    assert!(h.find(Role::Button, "Next image").is_none());
+    assert!(h.shortcut(Shortcut::command('s')).file_dialog.is_none());
+    h.shortcut(Shortcut::command('r'));
+    // An 800 × 450 logical preview of the 1600 × 900 source starts at (16, 67.33).
+    let preview = h.app.viewer.take_resize().unwrap();
+    assert_eq!(preview.size, PixelSize::new(1200, 675).unwrap());
+    h.app
+        .viewer
+        .finish_resize(&preview.source, RgbaImage::allocate(preview.size).unwrap());
+    h.press_at((20., 100.));
+    h.release_at((20., 100.));
+    h.settle();
+    h.get(Role::Label, "1600 × 900 px");
+    h.drag_at((616., 367.33), (216., 167.33));
+    h.settle();
+    h.get(Role::Label, "800 × 400 px");
+    h.drag_at((216., 167.33), (196., 147.33));
+    h.settle();
+    h.get(Role::Label, "840 × 440 px");
+    h.drag_at((400., 250.), (830., 590.));
+    h.settle();
+    h.key(Key::Left);
+    h.shortcut(Shortcut::new(Key::Up).shift());
+    assert!(h.app.request.is_none());
+    h.key(Key::Enter);
+    let Some(ImageRequest::Crop(source, region)) = h.app.request.take() else {
+        panic!("Enter should apply the crop");
+    };
+    assert_eq!((region.x, region.y), (759, 460));
+    assert!(Arc::ptr_eq(&source, &preview.source));
+    assert_eq!(region.size, PixelSize::new(840, 439).unwrap());
+    h.app
+        .viewer
+        .finish(Ok(ImageResult::Cropped(source.cropped(region).unwrap())));
+    h.settle();
+    h.shortcut(Shortcut::command('s'));
+    h.app
+        .viewer
+        .export
+        .chosen(FileDialogOutcome::Chosen(&["out.png".into()]));
+    let (_, edited) = h.app.viewer.take_export().unwrap();
+    assert_eq!(edited.size(), region.size);
+    assert_eq!(source.size(), PixelSize::new(1600, 900).unwrap());
+}
+
+#[test]
+fn cancelling_crop_restores_zoom_and_keeps_fullscreen() {
+    let _locale = i18n::test_locale("zh-CN");
+    let mut h = viewer(false);
+    h.key(Key::F11);
+    h.shortcut(Shortcut::command('1'));
+    h.settle();
+    let before = h.app.photo.as_ref().unwrap().zoom.target();
+    h.shortcut(Shortcut::command('c').shift());
+    h.settle();
+    h.click(Role::Button, "正方形裁剪");
+    h.settle();
+    h.get(Role::Label, "900 × 900 px");
+    h.click(Role::Button, "重置裁剪");
+    h.settle();
+    h.get(Role::Label, "1600 × 900 px");
+    assert!(!h.key(Key::Escape).request_close);
+    h.settle();
+    assert!(h.app.fullscreen);
+    assert_eq!(before, h.app.photo.as_ref().unwrap().zoom.target());
+    h.click(Role::Button, "裁剪");
+    h.settle();
+    h.click(Role::Button, "取消");
+    h.settle();
+    h.get(Role::Button, "退出全屏");
+    assert!(h.app.crop.is_none());
+}
+
+#[test]
 fn flip_actions_preserve_zoom_and_send_the_new_pixels_to_copy_and_save() {
     let _locale = i18n::test_locale("en-US");
     let app = Commands {
@@ -143,9 +228,10 @@ fn first_image_after_loading_exposes_a_complete_toolbar_without_pointer_input() 
     let repaint = h.frame().repaint;
     if h.find(Role::Button, "Zoom out").is_none() {
         assert!(repaint);
-        h.get(Role::Button, "Rotate left");
+        h.get(Role::Button, "Save PNG copy");
         h.frame();
     }
+    h.get(Role::Button, "Crop");
     h.get(Role::Button, "Rotate left");
     h.get(Role::Button, "Zoom out");
     assert!(!h.settle().repaint);
@@ -264,6 +350,9 @@ fn browse_rotate_copy_and_compact_menu_dispatch_once() {
     h.advance(Duration::from_secs(3));
     h.get(Role::Button, "Paste image");
     h.get(Role::Button, "Flip vertically");
+    h.key(Key::Escape);
+    h.move_to((180., 160.));
+    h.settle();
     h.click(Role::Button, "Rotate left");
     assert!(matches!(
         h.app.request.take(),
@@ -409,14 +498,15 @@ fn toolbar_hides_without_resizing_and_wakes_for_keyboard_and_pointer() {
     for command in [
         "Open image",
         "Save PNG copy",
-        "Rotate left",
         "Copy image",
         "Image information",
-        "Full screen",
     ] {
         h.get(Role::Button, command);
     }
     assert!(h.find(Role::Button, "Next image").is_none());
+    for command in ["Rotate left", "Crop", "Full screen"] {
+        assert!(h.find(Role::Button, command).is_none());
+    }
     assert_eq!(canvas, h.get(Role::Image, "example.png").rect());
     assert!(!h.output().repaint && h.output().wake.is_none());
     h.shortcut(Shortcut::command('1'));
@@ -427,7 +517,8 @@ fn toolbar_hides_without_resizing_and_wakes_for_keyboard_and_pointer() {
     h.settle();
     h.hover(Role::Button, "Zoom in");
     h.advance(Duration::from_secs(3));
-    assert!(h.find(Role::Button, "Zoom in").is_none());
+    h.get(Role::Button, "Zoom in");
+    h.get(Role::Button, "Crop");
     h.move_to((120., 120.));
     h.advance(Duration::from_secs(3));
     assert!(h.find(Role::Button, "Zoom in").is_none());
@@ -479,8 +570,14 @@ fn arrows_stay_on_opposite_canvas_edges_and_allow_repeated_clicks_after_idle() {
 }
 
 #[test]
-fn glass_softens_only_the_controls_and_clears_completely_on_idle() {
+fn floating_controls_use_the_window_palette_and_clear_completely_on_idle() {
     let _locale = i18n::test_locale("en-US");
+    for theme in [cpui::Theme::light(), cpui::Theme::dark()] {
+        check_floating_controls(theme);
+    }
+}
+
+fn check_floating_controls(theme: cpui::Theme) {
     let mut image = RgbaImage::allocate(PixelSize::new(800, 560).unwrap()).unwrap();
     for row in image.pixels_mut().as_chunks_mut::<{ 800 * 4 }>().0 {
         for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -496,7 +593,10 @@ fn glass_softens_only_the_controls_and_clears_completely_on_idle() {
     image.refresh_opacity();
     let mut viewer = Viewer::default();
     viewer.finish(Ok(ImageResult::Opened(file("contrast.png"), image)));
-    let mut h = Harness::with(Setup::new().size(800, 600).motion(false), viewer);
+    let mut h = Harness::with(
+        Setup::new().size(800, 600).theme(theme).motion(false),
+        viewer,
+    );
     h.settle();
     let bar = h.app.toolbar.bounds.unwrap();
     let [left, right] = h.app.toolbar.arrows.unwrap();
@@ -506,15 +606,19 @@ fn glass_softens_only_the_controls_and_clears_completely_on_idle() {
         let y = (rect.y + rect.h * 0.5) as usize;
         (active.pixels[y * 800 + x] >> 8) & 255
     };
-    // The tint transmits the photo, including over very bright and very dark areas.
+    // The same window color should dominate on both dark and bright pixels.
+    let window = (active.pixels[3 * 800 + 3] >> 8) & 255;
     let dark = channel(left, 7);
     let light = channel(right, 7);
-    assert!((128..190).contains(&dark) && light > dark + 60);
-    // Adjacent black and white stripes should average together under the glass.
-    assert!(channel(bar, 9).abs_diff(channel(bar, 10)) < 48);
+    assert!(dark.abs_diff(window) < 24 && light.abs_diff(window) < 24);
+    assert!((8..24).contains(&light.abs_diff(dark)));
+    for offset in [9, 10] {
+        assert!(channel(bar, offset).abs_diff(window) < 24);
+    }
+    assert!((8..24).contains(&channel(bar, 9).abs_diff(channel(bar, 10))));
     let y = (bar.y + bar.h * 0.5) as usize;
-    assert_eq!(active.pixels[y * 800 + 200] & 0xffffff, 0xffffff);
-    assert_eq!(active.pixels[y * 800 + 201] & 0xffffff, 0);
+    assert_eq!(active.pixels[y * 800 + 160] & 0xffffff, 0xffffff);
+    assert_eq!(active.pixels[y * 800 + 161] & 0xffffff, 0);
     h.advance(Duration::from_secs(3));
     h.settle();
     assert!(h.app.toolbar.bounds.is_none() && h.app.toolbar.arrows.is_none());

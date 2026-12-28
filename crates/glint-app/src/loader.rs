@@ -165,6 +165,7 @@ fn process(
         ImageRequest::Open(path) => open(path, &mut progress, cancelled),
         ImageRequest::Browse(path, steps) => browse(path, steps, cache, progress, cancelled),
         ImageRequest::Rotate(image, turn) => image.rotated(turn).map(ImageResult::Rotated),
+        ImageRequest::Crop(image, region) => image.cropped(region).map(ImageResult::Cropped),
         ImageRequest::Flip(image, direction) => image.flipped(direction).map(ImageResult::Flipped),
         ImageRequest::Copy(image) => {
             let size = image.size();

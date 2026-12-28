@@ -10,7 +10,7 @@ use cpui::{
 };
 use cpui_icons::IconName;
 use glint_core::{
-    image::{Flip, ImageFormat, PixelSize, QuarterTurn, RgbaImage},
+    image::{CropRect, Flip, ImageFormat, PixelSize, QuarterTurn, RgbaImage},
     viewport::Layout,
 };
 use std::{io, path::PathBuf, sync::Arc};
@@ -30,6 +30,7 @@ pub enum ImageRequest {
     Paste(cpui::ClipboardImage),
     Copy(Arc<RgbaImage>),
     Rotate(Arc<RgbaImage>, QuarterTurn),
+    Crop(Arc<RgbaImage>, CropRect),
     Flip(Arc<RgbaImage>, Flip),
 }
 
@@ -44,6 +45,7 @@ pub struct ImageFile {
 pub enum ImageResult {
     Opened(Option<ImageFile>, RgbaImage),
     Rotated(RgbaImage),
+    Cropped(RgbaImage),
     Flipped(RgbaImage),
     CopyReady(cpui::ClipboardImage),
     NoNeighbor,
@@ -51,8 +53,8 @@ pub enum ImageResult {
 }
 
 mod actions;
+mod crop;
 mod export;
-mod glass;
 mod info;
 mod raster;
 use actions::{Action, Bar};
@@ -83,6 +85,7 @@ enum Notice {
 pub struct Viewer {
     icon: Option<Bitmap>,
     toolbar: Toolbar,
+    crop: Option<crop::Crop>,
     checker: Option<(Color, Color)>,
     photo: Option<Photo>,
     preview: Option<Photo>,
@@ -125,6 +128,9 @@ impl Viewer {
 
     /// Keeps the previous image visible while its replacement is decoded.
     pub fn loading(&mut self, request: &ImageRequest) {
+        if self.crop.take().is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.steps = match request {
             ImageRequest::Browse(_, steps) => *steps,
             _ => 0,
@@ -200,7 +206,7 @@ impl Viewer {
                     drag: None,
                 });
             }
-            Ok(ImageResult::Rotated(image)) => {
+            Ok(ImageResult::Rotated(image) | ImageResult::Cropped(image)) => {
                 if let Some(photo) = &mut self.photo {
                     photo.source_size = image.size();
                     photo.image = Arc::new(image);
@@ -234,6 +240,7 @@ impl Viewer {
         if !browsing {
             self.toolbar = Toolbar::default();
         }
+        self.crop = None;
         self.menu_open = false;
         self.revision = self.revision.wrapping_add(1);
         self.notice = None;
@@ -258,7 +265,9 @@ impl Viewer {
             None => {}
         }
         let modal = ui.is_dialog_open(info::KEY) || ui.dialog_dismissed(info::KEY);
-        if !modal && !self.menu_open {
+        let cropping = self.crop.is_some();
+        let viewing = !modal && !self.menu_open && !cropping;
+        if viewing {
             let file = self
                 .photo
                 .as_ref()
@@ -270,19 +279,19 @@ impl Viewer {
             });
         }
         let mut toggle_fullscreen = !modal && ui.key_pressed(Key::F11);
-        if !modal && !self.menu_open && ui.key_pressed(Key::Escape) {
+        if viewing && ui.key_pressed(Key::Escape) {
             if self.fullscreen {
                 toggle_fullscreen = true;
             } else {
                 ui.request_close();
             }
         }
-        if !modal && ui.shortcut_pressed(Shortcut::command('o')) {
+        if !modal && !cropping && ui.shortcut_pressed(Shortcut::command('o')) {
             self.pick_image();
         }
         ui.column().fill().children(|ui| {
             if !self.fullscreen {
-                toggle_fullscreen |= self.title_bar(ui);
+                self.title_bar(ui);
             } else if let Some(photo) = self.preview.as_ref().or(self.photo.as_ref()) {
                 ui.set_title(format_args!("{} — {}", photo.name, i18n::app_name()));
             }
@@ -297,11 +306,30 @@ impl Viewer {
             self.fullscreen = !self.fullscreen;
             ui.set_fullscreen(self.fullscreen);
         }
-        if matches!(self.action, Some(Action::Info)) {
-            self.action = None;
-            if self.photo.is_some() {
-                ui.open_dialog(info::KEY);
+        match self.action {
+            Some(Action::Crop) => {
+                self.action = None;
+                if let Some(photo) = &mut self.photo {
+                    photo.drag = None;
+                    self.crop = Some(crop::Crop::new(photo.source_size));
+                }
             }
+            Some(Action::ApplyCrop(_) | Action::CancelCrop) => {
+                self.crop = None;
+                self.toolbar = Toolbar::default();
+            }
+            Some(Action::Info) => {
+                self.action = None;
+                if self.photo.is_some() {
+                    ui.open_dialog(info::KEY);
+                }
+            }
+            _ => {}
+        }
+        if cropping != self.crop.is_some() {
+            self.menu_open = false;
+            self.revision = self.revision.wrapping_add(1);
+            ui.request_repaint();
         }
         if let Some(photo) = &self.photo {
             info::show(ui, photo);
@@ -336,9 +364,8 @@ impl Viewer {
         }
     }
 
-    fn title_bar(&mut self, ui: &mut Ui<'_>) -> bool {
+    fn title_bar(&mut self, ui: &mut Ui<'_>) {
         let wide = ui.window_size().0 >= 560.;
-        let mut toggle = false;
         let saving = self.is_saving();
         ui.row()
             .w_fill()
@@ -351,17 +378,29 @@ impl Viewer {
             .children(|ui| {
                 if let Some(photo) = self.preview.as_ref().or(self.photo.as_ref()) {
                     ui.set_title(format_args!("{} — {}", photo.name, i18n::app_name()));
-                    ui.row().gap(2).items_center().children(|ui| {
-                        let bar = if wide { Bar::Wide } else { Bar::Narrow };
-                        actions::commands(
-                            ui,
-                            bar,
-                            self.loading,
-                            saving,
-                            &mut self.action,
-                            &mut self.menu_open,
-                        );
-                    });
+                    if self.crop.is_some() {
+                        ui.row().w(100).pl(8).gap(8).items_center().children(|ui| {
+                            ui.icon(IconName::Crop).size(16);
+                            ui.text(t!("crop-image")).text_sm().font_medium();
+                        });
+                    } else {
+                        // Balance the info button and divider beside the window controls.
+                        ui.row()
+                            .gap(2)
+                            .pr(if wide { 21 } else { 0 })
+                            .items_center()
+                            .children(|ui| {
+                                let bar = if wide { Bar::Wide } else { Bar::Narrow };
+                                actions::commands(
+                                    ui,
+                                    bar,
+                                    self.loading,
+                                    saving,
+                                    &mut self.action,
+                                    &mut self.menu_open,
+                                );
+                            });
+                    }
                     ui.text(&photo.name)
                         .w_fill()
                         .truncate()
@@ -370,8 +409,10 @@ impl Viewer {
                     if wide && ((self.loading && self.steps == 0) || saving) {
                         ui.spinner();
                     }
-                    if wide {
-                        toggle = tool(ui, IconName::Expand, &t!("full-screen"));
+                    if wide && self.crop.is_none() {
+                        if action_button(ui, IconName::Info, &t!("image-info"), self.loading) {
+                            self.action = Some(Action::Info);
+                        }
                         divider(ui);
                     }
                 } else {
@@ -400,7 +441,6 @@ impl Viewer {
                     }
                 });
             });
-        toggle
     }
 
     fn empty(&mut self, ui: &mut Ui<'_>) {
@@ -444,7 +484,6 @@ impl Viewer {
             return false;
         };
         let before = photo.zoom;
-        let old_bounds = (self.toolbar.bounds, self.toolbar.arrows);
         let mut toggle = false;
         let theme = ui.theme();
         let colors = (theme.surface, theme.border);
@@ -452,7 +491,6 @@ impl Viewer {
             self.checker = Some(colors);
             self.revision = self.revision.wrapping_add(1);
         }
-        let compact = ui.window_size().0 < 560.;
         let opacity = crate::motion::reveal(ui, std::mem::take(&mut self.reveal));
         if self.opacity != opacity {
             self.opacity = opacity;
@@ -460,6 +498,10 @@ impl Viewer {
         }
         let canvas = Color::hex(0x191c20);
         ui.stack().fill().bg(canvas).children(|ui| {
+            if let Some(crop) = &mut self.crop {
+                self.action = crop.show(ui, photo, &mut self.revision).or(self.action);
+                return;
+            }
             let layout = photo.canvas(ui, self.revision, &mut self.canvas_size);
             // Replacing the empty view can leave a zero-sized canvas for one frame.
             let Some((layout, target)) = layout else {
@@ -486,63 +528,56 @@ impl Viewer {
                     });
             }
             self.toolbar.update(ui, self.fullscreen && self.menu_open);
-            let opacity = self.toolbar.zoom_opacity;
+            let opacity = self.toolbar.bar_opacity;
             let arrows = self.toolbar.arrow_opacity;
             self.toolbar.arrows = None;
             self.toolbar.bounds = None;
-            if opacity == 0. && arrows == 0. {
+            if photo.file.is_some() && arrows > 0. {
+                let (action, bounds) =
+                    actions::navigation(ui, arrows, self.loading && self.steps == 0);
+                self.toolbar.arrows = Some(bounds);
+                self.action = action.or(self.action);
+            }
+            if opacity == 0. {
                 return;
             }
-            ui.with_theme(glass::theme(theme), |ui| {
-                if photo.file.is_some() && arrows > 0. {
-                    let (action, bounds) =
-                        actions::navigation(ui, arrows, self.loading && self.steps == 0);
-                    self.toolbar.arrows = Some(bounds);
-                    self.action = action.or(self.action);
-                }
-                if opacity == 0. {
-                    return;
-                }
-                let (_, bar) = ui
-                    .container(glass::row(opacity))
-                    .self_end()
-                    .justify_self_center()
-                    .mb(14)
-                    .items_center()
-                    .gap(2)
-                    .p(5)
-                    .px(7)
-                    .tabular_nums(true)
-                    .children_with_response(|ui| {
-                        if self.fullscreen {
-                            actions::commands(
-                                ui,
-                                Bar::Fullscreen,
-                                self.loading,
-                                saving,
-                                &mut self.action,
-                                &mut self.menu_open,
-                            );
-                            divider(ui);
-                        }
-                        photo.zoom_controls(ui, layout, target);
-                        if self.fullscreen || compact {
-                            divider(ui);
-                            toggle = if self.fullscreen {
-                                tool(ui, IconName::Shrink, &t!("exit-full-screen"))
-                            } else {
-                                tool(ui, IconName::Expand, &t!("full-screen"))
-                            };
-                        }
-                    });
-                self.toolbar.bounds = Some(bar.rect());
-            });
+            let (_, bar) = ui
+                .container(actions::panel(theme, opacity))
+                .self_end()
+                .justify_self_center()
+                .mb(14)
+                .items_center()
+                .gap(2)
+                .p(5)
+                .px(7)
+                .tabular_nums(true)
+                .children_with_response(|ui| {
+                    actions::edits(ui, self.loading, &mut self.action);
+                    divider(ui);
+                    photo.zoom_controls(ui, layout, target);
+                    divider(ui);
+                    if tool(ui, IconName::FloatingWindow, &t!("fit-image")) {
+                        photo.zoom.fit(layout);
+                    }
+                    toggle = if self.fullscreen {
+                        tool(ui, IconName::Shrink, &t!("exit-full-screen"))
+                    } else {
+                        tool(ui, IconName::Expand, &t!("full-screen"))
+                    };
+                    if self.fullscreen {
+                        actions::commands(
+                            ui,
+                            Bar::Fullscreen,
+                            self.loading,
+                            saving,
+                            &mut self.action,
+                            &mut self.menu_open,
+                        );
+                    }
+                });
+            self.toolbar.bounds = Some(bar.rect());
         });
-        // CPUI reports a control's measured bounds on the next pass. Refresh the
-        // photo when those bounds arrive, including with animations disabled.
-        let moved = (self.toolbar.bounds.is_some() && old_bounds.0 != self.toolbar.bounds)
-            || (self.toolbar.arrows.is_some() && old_bounds.1 != self.toolbar.arrows);
-        if before != photo.zoom || moved {
+        if before != photo.zoom {
             self.revision = self.revision.wrapping_add(1);
             ui.request_repaint();
         }
@@ -557,23 +592,19 @@ impl Viewer {
         let Some(photo) = self.preview.as_ref().or(self.photo.as_ref()) else {
             return;
         };
-        let size = photo.source_size;
-        let Some(layout) = photo
-            .zoom
-            .shown()
-            .layout(size, (rect.w, rect.h), frame.scale())
-        else {
+        let dpi = frame.scale();
+        let placement = if let Some(crop) = &self.crop {
+            crop.placement(rect, dpi)
+        } else {
+            photo
+                .zoom
+                .shown()
+                .layout(photo.source_size, (rect.w, rect.h), dpi)
+                .map(|layout| raster::placement(rect, layout.bounds, dpi))
+        };
+        let Some((image, extent)) = placement else {
             return;
         };
-        let (x, y, ..) = layout.bounds;
-        let dpi = frame.scale();
-        let extent = raster::physical_size(layout, dpi);
-        let image = Rect::new(
-            ((rect.x + x) * dpi).round() / dpi,
-            ((rect.y + y) * dpi).round() / dpi,
-            extent.width.get() as f32 / dpi,
-            extent.height.get() as f32 / dpi,
-        );
         if !photo.image.is_known_opaque()
             && let Some(colors) = self.checker
         {
@@ -585,7 +616,7 @@ impl Viewer {
             .as_ref()
             // Reuse the filtered frame during nearby zoom steps and window resizes.
             .filter(|r| {
-                layout.zoom < 1.
+                raster::downscaled(extent, photo.source_size)
                     && extent.width.get() <= r.size().width.get().saturating_mul(2)
                     && extent.height.get() <= r.size().height.get().saturating_mul(2)
             })
@@ -594,8 +625,10 @@ impl Viewer {
         let (width, height) = (size.width.get(), size.height.get());
         frame.with_opacity(self.opacity, |frame| {
             frame.pixels_scaled(image, width, height, pixels.pixels(), rect);
-            glass::frost(frame, &self.toolbar, image, pixels);
         });
+        if let Some(crop) = &self.crop {
+            crop.paint(frame, image);
+        }
     }
 }
 
@@ -605,11 +638,21 @@ fn divider(ui: &mut Ui<'_>) {
 }
 
 fn tool(ui: &mut Ui<'_>, icon: IconName, label: &impl std::fmt::Display) -> bool {
+    action_button(ui, icon, label, false)
+}
+
+fn action_button(
+    ui: &mut Ui<'_>,
+    icon: IconName,
+    label: &impl std::fmt::Display,
+    disabled: bool,
+) -> bool {
     ui.button(label)
         .icon(icon)
         .icon_only()
         .ghost()
         .tooltip(label)
+        .disabled(disabled)
         .clicked()
 }
 
@@ -636,7 +679,8 @@ impl Photo {
             (rect.h * scale).round() as u32,
         );
         if self.source_size == self.image.size() && self.zoom.shown() == self.zoom.target() {
-            self.raster.schedule(ui, layout, self.image.size());
+            let (_, target) = raster::placement(rect, layout.bounds, scale);
+            self.raster.schedule(ui, target, self.image.size());
         }
         if ui.is_dialog_open(info::KEY) || ui.dialog_dismissed(info::KEY) {
             self.drag = None;
@@ -723,9 +767,6 @@ impl Photo {
         }
         if tool(ui, IconName::Plus, &t!("zoom-in")) {
             self.zoom.at(layout, target * 1.25, center);
-        }
-        if tool(ui, IconName::FloatingWindow, &t!("fit-image")) {
-            self.zoom.fit(layout);
         }
     }
 }
