@@ -2,6 +2,7 @@
 
 use super::{ImageFormat, Photo};
 use cpui::{Ui, t};
+use glint_media::ColorStatus;
 use std::fmt::Display;
 
 pub(super) const KEY: &str = "image-info";
@@ -16,6 +17,11 @@ pub(super) fn show(ui: &mut Ui<'_>, photo: &Photo) {
                 let format = match photo.file.as_ref().map(|file| file.format) {
                     Some(ImageFormat::Jpeg) => "JPEG",
                     Some(ImageFormat::Bmp) => "BMP",
+                    Some(ImageFormat::Gif) => "GIF",
+                    Some(ImageFormat::WebP) => "WebP",
+                    Some(ImageFormat::Tiff) => "TIFF",
+                    Some(ImageFormat::Ico) => "ICO",
+                    Some(ImageFormat::Qoi) => "QOI",
                     Some(ImageFormat::Png) | None => "PNG",
                 };
                 ui.row().w_fill().gap(10).items_center().children(|ui| {
@@ -27,6 +33,16 @@ pub(super) fn show(ui: &mut Ui<'_>, photo: &Photo) {
                     ui,
                     t!("image-dimensions"),
                     format_args!("{} × {} px", size.width, size.height),
+                );
+                detail(ui, t!("image-pixel-format"), photo.image.pixel_format());
+                detail(
+                    ui,
+                    t!("image-color"),
+                    match photo.image.color_status() {
+                        ColorStatus::AssumedSrgb => t!("image-srgb-assumed"),
+                        ColorStatus::ConvertedToSrgb => t!("image-srgb-converted"),
+                        ColorStatus::UnsupportedProfile => t!("image-icc-unsupported"),
+                    },
                 );
                 if let Some(transparent) = photo.image.has_transparency() {
                     detail(

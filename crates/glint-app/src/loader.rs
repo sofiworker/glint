@@ -4,12 +4,13 @@ mod folder;
 pub(crate) mod resize;
 
 use crate::task::{Latest, Tasks};
-use glint_core::image::{PixelSize, RgbaImage};
+use glint_core::image::PixelSize;
+use glint_media::PixelFrame;
 use glint_ui::{ImageFile, ImageRequest, ImageResult};
 use std::{io, path::PathBuf};
 use tokio::sync::oneshot;
 
-type Preview = (PathBuf, PixelSize, RgbaImage);
+type Preview = (PathBuf, PixelSize, PixelFrame);
 struct Progress {
     canvas: PixelSize,
     wake: cpui::Waker,
@@ -127,7 +128,7 @@ fn open(path: PathBuf, progress: &mut Option<Progress>, cancelled: &dyn Fn() -> 
     if cancelled() {
         return Err(io::ErrorKind::Interrupted.into());
     }
-    let (mut image, format) = glint_platform::decode_progressive(
+    let (image, format) = glint_media::decode_progressive(
         &path,
         progress.as_ref().map(|p| p.canvas),
         cancelled,
@@ -142,8 +143,7 @@ fn open(path: PathBuf, progress: &mut Option<Progress>, cancelled: &dyn Fn() -> 
     if cancelled() {
         return Err(io::ErrorKind::Interrupted.into());
     }
-    image.refresh_opacity();
-    // Metadata is optional. A file may have moved since WIC finished reading it.
+    // Metadata is optional. A file may have moved after decoding.
     let bytes = path.metadata().ok().map(|metadata| metadata.len());
     Ok(ImageResult::Opened(
         Some(ImageFile {
@@ -169,21 +169,27 @@ fn process(
         ImageRequest::Flip(image, direction) => image.flipped(direction).map(ImageResult::Flipped),
         ImageRequest::Copy(image) => {
             let size = image.size();
-            // Encode borrowed pixels without another full-size Bitmap or RGBA clone.
-            let png = cpui_render::png::encode(size.width.get(), size.height.get(), image.pixels());
+            let display;
+            let pixels = if let Some(pixels) = image.rgba8() {
+                pixels
+            } else {
+                display = image.display(size, cancelled)?;
+                display.pixels()
+            };
+            let png = cpui_render::png::encode(size.width.get(), size.height.get(), pixels);
             cpui::ClipboardImage::from_png(png)
                 .map(ImageResult::CopyReady)
                 .ok_or_else(|| io::ErrorKind::InvalidData.into())
         }
         ImageRequest::Paste(clip) => {
             let (width, height) = clip.size();
-            if u64::from(width) * u64::from(height) > RgbaImage::MAX_PIXELS as u64 {
+            if u64::from(width) * u64::from(height) > PixelFrame::MAX_PIXELS as u64 {
                 return Err(io::ErrorKind::FileTooLarge.into());
             }
-            let (w, h, pixels) = cpui_render::png::decode(clip.png(), RgbaImage::MAX_PIXELS)
+            let (w, h, pixels) = cpui_render::png::decode(clip.png(), PixelFrame::MAX_PIXELS)
                 .map_err(|_| io::ErrorKind::InvalidData)?;
             let size = PixelSize::new(w, h).ok_or(io::ErrorKind::InvalidData)?;
-            let mut image = RgbaImage::from_pixels(size, pixels)?;
+            let mut image = PixelFrame::from_pixels(size, pixels)?;
             image.refresh_opacity();
             Ok(ImageResult::Opened(None, image))
         }
@@ -198,7 +204,6 @@ mod tests {
         super::process(job, folder::Cache::default(), None, cancelled)
     }
 
-    #[cfg(windows)]
     #[test]
     fn navigation_skips_unreadable_files_and_does_not_reload_on_wrap() {
         use std::fs;
@@ -228,9 +233,32 @@ mod tests {
     }
 
     #[test]
+    fn grayscale_clipboard_roundtrip_expands_only_the_copy() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../glint-media/tests/fixtures/orientation-1.jpg");
+        let (image, _) = glint_media::decode_with_format(&path).unwrap();
+        let image = std::sync::Arc::new(image);
+        let ImageResult::CopyReady(clip) =
+            process(ImageRequest::Copy(image.clone()), &|| false).unwrap()
+        else {
+            panic!()
+        };
+        let ImageResult::Opened(None, copy) =
+            process(ImageRequest::Paste(clip), &|| false).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(image.pixel_format(), "Gray8");
+        assert_eq!(copy.pixel_format(), "RGBA8");
+        for (&gray, rgba) in image.pixels().iter().zip(copy.pixels().as_chunks::<4>().0) {
+            assert_eq!(*rgba, [gray, gray, gray, 255]);
+        }
+    }
+
+    #[test]
     fn clipboard_roundtrip_uses_the_flipped_pixels_including_alpha() {
         use glint_core::image::Flip;
-        let image = RgbaImage::from_pixels(
+        let image = PixelFrame::from_pixels(
             PixelSize::new(2, 1).unwrap(),
             vec![1, 2, 3, 4, 5, 6, 7, 255],
         )
@@ -259,7 +287,7 @@ mod tests {
     #[test]
     fn clipboard_roundtrip_preserves_the_rotated_pixels_without_using_the_system_clipboard() {
         use glint_core::image::QuarterTurn;
-        let image = RgbaImage::from_pixels(
+        let image = PixelFrame::from_pixels(
             PixelSize::new(2, 1).unwrap(),
             vec![255, 32, 0, 127, 0, 42, 255, 255],
         )

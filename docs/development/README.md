@@ -2,7 +2,7 @@
 
 [中文目录](../zh-CN/development/README.md) · [Contributing](../../.github/CONTRIBUTING.md) · [Sources and licenses](../references/README.md)
 
-These standards cover all four crates, their build scripts, tests, and examples. Start with [AGENTS.md](../../AGENTS.md) for the required reading order. Consult the relevant chapters before editing and record verification evidence during review.
+These standards cover all six crates, their build scripts, tests, and examples. Start with [AGENTS.md](../../AGENTS.md) for the required reading order. Consult the relevant chapters before editing and record verification evidence during review.
 
 Requirements for capture, editing, and export guide future work. See the [project README](../../README.md) for the features currently available.
 
@@ -10,6 +10,11 @@ Requirements for capture, editing, and export guide future work. See the [projec
 | --- | --- |
 | [Git conventions](git-conventions.md) | Check the branch and staged diff, preserve existing changes, and obtain explicit authorization for Git operations. |
 | [Workspace](architecture.md) | Keep crates under `crates/`. Inherit workspace metadata, versions and lints. Keep platform dependencies target-specific and test dependencies out of the application. |
+| [Media and native plugins](media-plugins.md) | Review built-in codecs, the DLL and SO interfaces, frame ownership and the migration path for images, video and capture. |
+| [Unified plugin system](plugin-system.md) | Review the shared plugin host model, media and storage capability families, permissions, isolation and lifecycle boundaries. |
+| [On-demand image decoding and display](image-pipeline.md) | Review the proposed document lifetime, decode requests, color handling and CPUI extension options. |
+| [Media surface design](media-surface.md) | Review CPU presentation, integrated and discrete GPU selection, CPUI overlays and recovery after device loss. |
+| [CPUI external media layer proposal](cpui-external-media-layer.md) | Review the local upstream issue draft, composition contract and acceptance checks for external media under CPUI controls. |
 | [Style](coding-style.md) | Use stable Rust 2024 and rustfmt. Scope lint exceptions to the smallest item and explain the invariant. |
 | [Public API](api-design.md) | Use domain types for dimensions, time and coordinates. Document errors, panics and safety conditions where relevant. |
 | [Failure handling](error-handling.md) | Preserve error causes and unsaved work. Release builds abort on panic. Keep user content out of logs. |

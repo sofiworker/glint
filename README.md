@@ -23,20 +23,22 @@
   </picture>
 </p>
 
-Glint is being built for screen recording and video editing, screenshot redaction, and viewing and editing images. **The image viewer opens PNG, JPEG and BMP, shows image details and lets you rotate, crop, flip and save PNG copies.** Screenshot capture, redaction, recording and video playback are still in development.
+Glint is being built for screen recording and video editing, screenshot redaction, and viewing and editing images. **The media viewer opens PNG, JPEG, BMP, GIF, WebP, TIFF, ICO, QOI, MP4, MOV, MKV, WebM, AVI, OGV and WMV files. Images retain their editing actions, while video playback provides pause, resume, replay, one-second seeking, full-screen and cancellation.** Screenshot capture, redaction, audio synchronization and long-run playback metrics remain in development.
 
 ## Features
 
 - **One instance.** Launch Glint again to open the existing process’s window. Close the window to return to the tray.
 - **Session preferences.** Switch between English and Simplified Chinese. Choose the system theme, light mode or dark mode. Your choices last until you quit.
-- **Image viewer.** Open PNG, JPEG or BMP through the file picker, command line, a dropped file or the tray. Zoom at the pointer and drag to pan. The floating toolbar fades when idle. Move the pointer or press Tab to bring it back. Press F11 for full screen and Esc to leave it.
+- **Media viewer.** Open images and local video through the file picker, command line, a dropped file or the tray. Images support zoom, pan and editing. Video supports pause, resume, replay, one-second seek buttons and full screen. The floating toolbar fades when idle. Press F11 for full screen and Esc to leave it.
 - **Capture support.** Check whether Windows reports support for its screen capture API. The check reads no screen pixels.
 
 ## Image controls
 
 The title bar keeps Open, Save PNG copy and More actions visible. Wider windows also show Copy and Image information. The bottom toolbar groups Rotate left and Crop, zoom controls, Fit and Full screen. Hover over it to keep it visible. It fades after 1.6 seconds away from the controls.
 
-Browse PNG, JPEG and BMP files with the arrow buttons or the Left and Right keys. The arrows sit midway along the left and right edges of the canvas in every window size. Hover over either arrow to keep navigation visible while the bottom toolbar fades. Names sort in numeric order and wrap at both ends. Repeated presses update the destination during loading. Large JPEGs can display a preview before the full image is ready for editing.
+Browse supported files with the arrow buttons or the Left and Right keys. The arrows sit midway along the left and right edges of the canvas in every window size. Hover over either arrow to keep navigation visible while the bottom toolbar fades. Names sort in numeric order and wrap at both ends. Repeated presses update the destination during loading. Large JPEGs can display a preview before the full image is ready for editing.
+
+Animated GIF and WebP files open as still images. TIFF opens the first page. **Image information** shows the editable pixel format and how the color profile was handled. Edits and PNG copies retain decoded grayscale or RGB channels, alpha and 8-bit or 16-bit precision. Supported RGB profiles are converted to sRGB. Other images are treated as sRGB. Display and clipboard images use 8-bit RGBA.
 
 | Shortcut | Action |
 | --- | --- |

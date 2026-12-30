@@ -3,7 +3,8 @@
 
 use cpui::{App, Frame, Key, Rect, Theme, Ui};
 use cpui_test::{Harness, Role, Setup};
-use glint_core::image::{ImageFormat, PixelSize, RgbaImage};
+use glint_core::image::{ImageFormat, PixelSize};
+use glint_media::PixelFrame;
 use glint_ui::{ImageFile, ImageRequest, ImageResult, Viewer, i18n};
 use std::time::Duration;
 
@@ -27,7 +28,7 @@ impl App for Window {
 fn scene(setup: Setup) -> Harness<Window> {
     // Synthetic stripes cross all three floating controls without opening a user photo.
     let size = PixelSize::new(720, 440).expect("nonzero fixture dimensions");
-    let mut image = RgbaImage::allocate(size).expect("the fixture fits the image budget");
+    let mut image = PixelFrame::allocate(size).expect("the fixture fits the image budget");
     let palette = [
         [23, 42, 86, 255],
         [36, 85, 142, 255],

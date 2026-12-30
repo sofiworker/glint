@@ -1,4 +1,4 @@
-//! A single image surface and its window-local controls.
+//! One media canvas with window-local image and playback controls.
 
 use crate::{
     i18n,
@@ -10,9 +10,10 @@ use cpui::{
 };
 use cpui_icons::IconName;
 use glint_core::{
-    image::{CropRect, Flip, ImageFormat, PixelSize, QuarterTurn, RgbaImage},
+    image::{CropRect, Flip, ImageFormat, PixelSize, QuarterTurn},
     viewport::Layout,
 };
+use glint_media::PixelFrame;
 use std::{io, path::PathBuf, sync::Arc};
 
 /// Direction in the current file's directory.
@@ -28,10 +29,10 @@ pub enum ImageRequest {
     /// Signed steps from the last fully loaded file. Zero cancels a pending move.
     Browse(PathBuf, i32),
     Paste(cpui::ClipboardImage),
-    Copy(Arc<RgbaImage>),
-    Rotate(Arc<RgbaImage>, QuarterTurn),
-    Crop(Arc<RgbaImage>, CropRect),
-    Flip(Arc<RgbaImage>, Flip),
+    Copy(Arc<PixelFrame>),
+    Rotate(Arc<PixelFrame>, QuarterTurn),
+    Crop(Arc<PixelFrame>, CropRect),
+    Flip(Arc<PixelFrame>, Flip),
 }
 
 /// File details captured by the decoding worker. File size can be unavailable.
@@ -43,10 +44,10 @@ pub struct ImageFile {
 
 /// Completed worker output. A pasted image has no directory to browse.
 pub enum ImageResult {
-    Opened(Option<ImageFile>, RgbaImage),
-    Rotated(RgbaImage),
-    Cropped(RgbaImage),
-    Flipped(RgbaImage),
+    Opened(Option<ImageFile>, PixelFrame),
+    Rotated(PixelFrame),
+    Cropped(PixelFrame),
+    Flipped(PixelFrame),
     CopyReady(cpui::ClipboardImage),
     NoNeighbor,
     Unchanged,
@@ -57,17 +58,19 @@ mod crop;
 mod export;
 mod info;
 mod raster;
+mod video;
 use actions::{Action, Bar};
 use export::Export;
 use raster::Raster;
 pub use raster::Resize;
+pub use video::PlaybackAction;
 
 const IMAGE_VIEW_TAG: u32 = 0x474c_4e54;
 
 struct Photo {
     name: String,
     file: Option<ImageFile>,
-    image: Arc<RgbaImage>,
+    image: Arc<PixelFrame>,
     source_size: PixelSize,
     zoom: Zoom,
     raster: Raster,
@@ -76,6 +79,7 @@ struct Photo {
 
 enum Notice {
     Error(io::ErrorKind),
+    VideoError(io::ErrorKind),
     NoNeighbor,
     CopyReady(cpui::ClipboardImage),
 }
@@ -89,7 +93,12 @@ pub struct Viewer {
     checker: Option<(Color, Color)>,
     photo: Option<Photo>,
     preview: Option<Photo>,
+    video_enabled: bool,
+    video: Option<video::Video>,
+    opening_video: bool,
+    playback_action: Option<PlaybackAction>,
     canvas_size: Option<PixelSize>,
+    prepare_native: bool,
     loading: bool,
     steps: i32,
     export: Export,
@@ -128,6 +137,16 @@ impl Viewer {
 
     /// Keeps the previous image visible while its replacement is decoded.
     pub fn loading(&mut self, request: &ImageRequest) {
+        self.opening_video = false;
+        self.playback_action = None;
+        if let Some(clip) = &mut self.video {
+            clip.state = video::State::Ended;
+        }
+        if let Some(photo) = &mut self.photo {
+            // A pending view cannot be submitted during navigation. Allow the
+            // same region to be requested again if the new image fails.
+            photo.raster.cancel_request();
+        }
         if self.crop.take().is_some() {
             self.revision = self.revision.wrapping_add(1);
         }
@@ -145,7 +164,7 @@ impl Viewer {
     }
 
     /// Displays provisional pixels without changing the editable photo or the navigation origin.
-    pub fn preview(&mut self, path: PathBuf, source_size: PixelSize, image: RgbaImage) {
+    pub fn preview(&mut self, path: PathBuf, source_size: PixelSize, image: PixelFrame) {
         if !self.loading {
             return;
         }
@@ -174,12 +193,15 @@ impl Viewer {
     pub fn finish(&mut self, result: io::Result<ImageResult>) {
         let browsing = std::mem::take(&mut self.steps) != 0;
         self.loading = false;
+        self.opening_video = false;
         let preview = self.preview.take();
         if preview.is_some() {
             self.revision = self.revision.wrapping_add(1);
         }
         match result {
             Ok(ImageResult::Opened(file, image)) => {
+                self.video = None;
+                self.playback_action = None;
                 self.reveal = self.photo.is_some() && !browsing && preview.is_none();
                 let name = file
                     .as_ref()
@@ -262,7 +284,18 @@ impl Viewer {
                 };
                 ui.toast(message).danger();
             }
+            Some(Notice::VideoError(kind)) => {
+                ui.toast(if kind == io::ErrorKind::FileTooLarge {
+                    t!("video-large")
+                } else {
+                    t!("video-failed")
+                })
+                .danger();
+            }
             None => {}
+        }
+        if self.video.is_some() && ui.is_dialog_open(info::KEY) {
+            ui.close_dialog(info::KEY);
         }
         let modal = ui.is_dialog_open(info::KEY) || ui.dialog_dismissed(info::KEY);
         let cropping = self.crop.is_some();
@@ -274,7 +307,9 @@ impl Viewer {
                 .is_some_and(|photo| photo.file.is_some());
             self.action = self.action.or_else(|| {
                 Action::shortcut(ui, file).filter(|action| {
-                    !self.loading || (self.steps != 0 && matches!(action, Action::Browse(_)))
+                    (self.video.is_none() || matches!(action, Action::Paste))
+                        && (!self.loading
+                            || (self.steps != 0 && matches!(action, Action::Browse(_))))
                 })
             });
         }
@@ -292,10 +327,14 @@ impl Viewer {
         ui.column().fill().children(|ui| {
             if !self.fullscreen {
                 self.title_bar(ui);
+            } else if let Some(clip) = &self.video {
+                ui.set_title(format_args!("{} — {}", clip.name, i18n::app_name()));
             } else if let Some(photo) = self.preview.as_ref().or(self.photo.as_ref()) {
                 ui.set_title(format_args!("{} — {}", photo.name, i18n::app_name()));
             }
-            if self.photo.is_some() || self.preview.is_some() {
+            if self.video.is_some() {
+                toggle_fullscreen |= self.video_surface(ui);
+            } else if self.photo.is_some() || self.preview.is_some() {
                 toggle_fullscreen |= self.surface(ui);
             } else {
                 self.empty(ui);
@@ -339,14 +378,23 @@ impl Viewer {
             self.choose_export(ui);
         } else if matches!(self.action, Some(Action::Open)) {
             self.action = None;
+            let mut dialog = FileDialog::open_file().title(self.open_label());
+            if self.video_enabled {
+                let extensions: Vec<_> = glint_media::EXTENSIONS
+                    .iter()
+                    .chain(glint_media::video::EXTENSIONS)
+                    .copied()
+                    .collect();
+                dialog = dialog
+                    .filter(t!("media-files").to_string(), &extensions)
+                    .filter(
+                        t!("video-files").to_string(),
+                        glint_media::video::EXTENSIONS,
+                    );
+            }
             ui.show_file_dialog(
                 "image",
-                FileDialog::open_file()
-                    .title(t!("open-image").to_string())
-                    .filter(
-                        t!("image-files").to_string(),
-                        &["png", "jpg", "jpeg", "bmp"],
-                    ),
+                dialog.filter(t!("image-files").to_string(), glint_media::EXTENSIONS),
             );
         }
         match ui.file_dialog_outcome("image") {
@@ -376,7 +424,16 @@ impl Viewer {
             .items_center()
             .drag_window()
             .children(|ui| {
-                if let Some(photo) = self.preview.as_ref().or(self.photo.as_ref()) {
+                if let Some(clip) = &self.video {
+                    ui.set_title(format_args!("{} — {}", clip.name, i18n::app_name()));
+                    if tool(ui, IconName::FolderOpen, &t!("open-media")) {
+                        self.action = Some(Action::Open);
+                    }
+                    ui.text(&clip.name).w_fill().truncate().text_sm();
+                    if self.loading {
+                        ui.spinner();
+                    }
+                } else if let Some(photo) = self.preview.as_ref().or(self.photo.as_ref()) {
                     ui.set_title(format_args!("{} — {}", photo.name, i18n::app_name()));
                     if self.crop.is_some() {
                         ui.row().w(100).pl(8).gap(8).items_center().children(|ui| {
@@ -394,6 +451,7 @@ impl Viewer {
                                 actions::commands(
                                     ui,
                                     bar,
+                                    self.video_enabled,
                                     self.loading,
                                     saving,
                                     &mut self.action,
@@ -419,7 +477,7 @@ impl Viewer {
                     if let Some(icon) = &self.icon {
                         ui.image(icon).size(20, 20);
                     }
-                    let title = t!("open-image");
+                    let title = self.open_label();
                     ui.set_title(format_args!("{} — {}", title, i18n::app_name()));
                     ui.text(title).w_fill().truncate();
                 }
@@ -452,14 +510,27 @@ impl Viewer {
             .children(|ui| {
                 if self.loading {
                     ui.spinner();
-                    ui.text(t!("image-loading")).muted();
+                    ui.text(if self.opening_video {
+                        t!("video-loading")
+                    } else {
+                        t!("image-loading")
+                    })
+                    .muted();
                 } else {
                     let accent = ui.theme().accent;
                     ui.icon(IconName::Image).size(40).text_color(accent);
-                    ui.heading(t!("image-drop"));
-                    ui.text("PNG   ·   JPEG   ·   BMP").muted();
+                    ui.heading(if self.video_enabled {
+                        t!("media-drop")
+                    } else {
+                        t!("image-drop")
+                    });
+                    ui.text("PNG · JPEG · BMP · GIF · WebP · TIFF · ICO · QOI")
+                        .muted();
+                    if self.video_enabled {
+                        ui.text("MP4 · MOV · MKV · WebM · AVI · OGV · WMV").muted();
+                    }
                     if ui
-                        .button(t!("open-image"))
+                        .button(self.open_label())
                         .icon(IconName::FolderOpen)
                         .primary()
                         .clicked()
@@ -499,10 +570,17 @@ impl Viewer {
         let canvas = Color::hex(0x191c20);
         ui.stack().fill().bg(canvas).children(|ui| {
             if let Some(crop) = &mut self.crop {
-                self.action = crop.show(ui, photo, &mut self.revision).or(self.action);
+                self.action = crop
+                    .show(ui, photo, &mut self.revision, self.prepare_native)
+                    .or(self.action);
                 return;
             }
-            let layout = photo.canvas(ui, self.revision, &mut self.canvas_size);
+            let layout = photo.canvas(
+                ui,
+                self.revision,
+                &mut self.canvas_size,
+                self.prepare_native,
+            );
             // Replacing the empty view can leave a zero-sized canvas for one frame.
             let Some((layout, target)) = layout else {
                 if ui.window_size().0 > 0. && ui.window_size().1 > 45. {
@@ -541,6 +619,7 @@ impl Viewer {
             if opacity == 0. {
                 return;
             }
+            let before_controls = photo.zoom;
             let (_, bar) = ui
                 .container(actions::panel(theme, opacity))
                 .self_end()
@@ -568,6 +647,7 @@ impl Viewer {
                         actions::commands(
                             ui,
                             Bar::Fullscreen,
+                            self.video_enabled,
                             self.loading,
                             saving,
                             &mut self.action,
@@ -576,6 +656,9 @@ impl Viewer {
                     }
                 });
             self.toolbar.bounds = Some(bar.rect());
+            if toggle || photo.zoom != before_controls {
+                self.toolbar.activated(ui);
+            }
         });
         if before != photo.zoom {
             self.revision = self.revision.wrapping_add(1);
@@ -586,7 +669,7 @@ impl Viewer {
 
     /// Clips scaling to the visible canvas without copying the source into a second bitmap.
     pub fn paint(&self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
-        if tag != IMAGE_VIEW_TAG {
+        if tag != IMAGE_VIEW_TAG || rect.w <= 0. || rect.h <= 0. {
             return;
         }
         let Some(photo) = self.preview.as_ref().or(self.photo.as_ref()) else {
@@ -610,22 +693,11 @@ impl Viewer {
         {
             frame.checker(image, 10., colors, rect);
         }
-        let pixels = photo
-            .raster
-            .pixels
-            .as_ref()
-            // Reuse the filtered frame during nearby zoom steps and window resizes.
-            .filter(|r| {
-                raster::downscaled(extent, photo.source_size)
-                    && extent.width.get() <= r.size().width.get().saturating_mul(2)
-                    && extent.height.get() <= r.size().height.get().saturating_mul(2)
-            })
-            .unwrap_or(&photo.image);
-        let size = pixels.size();
-        let (width, height) = (size.width.get(), size.height.get());
-        frame.with_opacity(self.opacity, |frame| {
-            frame.pixels_scaled(image, width, height, pixels.pixels(), rect);
-        });
+        let Some(view) = photo.prepared_view(extent, image, rect) else {
+            // The worker has not delivered the first display raster yet.
+            return;
+        };
+        view.paint(frame, rect, self.opacity);
         if let Some(crop) = &self.crop {
             crop.paint(frame, image);
         }
@@ -662,6 +734,7 @@ impl Photo {
         ui: &mut Ui<'_>,
         revision: u64,
         canvas_size: &mut Option<PixelSize>,
+        prepare_native: bool,
     ) -> Option<(Layout, f32)> {
         let canvas = ui
             .custom_area(IMAGE_VIEW_TAG, Sizing::FILL, Sizing::FILL)
@@ -679,8 +752,9 @@ impl Photo {
             (rect.h * scale).round() as u32,
         );
         if self.source_size == self.image.size() && self.zoom.shown() == self.zoom.target() {
-            let (_, target) = raster::placement(rect, layout.bounds, scale);
-            self.raster.schedule(ui, target, self.image.size());
+            let (image, target) = raster::placement(rect, layout.bounds, scale);
+            self.raster
+                .schedule(ui, target, &self.image, image, rect, prepare_native);
         }
         if ui.is_dialog_open(info::KEY) || ui.dialog_dismissed(info::KEY) {
             self.drag = None;

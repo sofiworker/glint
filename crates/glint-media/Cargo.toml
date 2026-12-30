@@ -1,0 +1,21 @@
+[package]
+name = "glint-media"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+video = ["dep:oxideav-core", "dep:oxideav-meta"]
+
+[dependencies]
+oxideav-core = { workspace = true, optional = true }
+oxideav-meta = { workspace = true, optional = true }
+glint-core.workspace = true
+image.workspace = true
+jpeg-decoder.workspace = true
+moxcms.workspace = true
+png.workspace = true

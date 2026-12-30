@@ -7,9 +7,15 @@
 | Startup, tray, single instance, commands, packaging | [glint-app](../../crates/glint-app/) | Coordinate the UI and platform lifetimes. Decide when to query the OS and how to handle failures. |
 | Image geometry, timelines, undo history | [glint-core](../../crates/glint-core/) | Use domain types that can be tested independently of the desktop. |
 | Panels, themes, interaction state, text | [glint-ui](../../crates/glint-ui/) | Use CPUI types. Keep Win32 calls and device access out of views. |
-| Capture, codecs, native resources | [glint-platform](../../crates/glint-platform/) | Expose safe APIs that encapsulate system errors and thread constraints. |
+| Still image codecs, color and pixel buffers | [glint-media](../../crates/glint-media/) | Decode, edit, filter and encode independently of the desktop and native bindings. |
+| Shared plugin declarations | [glint-plugin-api](../../crates/glint-plugin-api/) | Define family-tagged capabilities, manifest validation and the future host ABI without loading native code. |
+| Capture, file publication, native resources | [glint-platform](../../crates/glint-platform/) | Expose safe APIs that encapsulate system errors and thread constraints. |
 
-For a crop tool, validate pixel bounds in the core, draw drag handles in the UI, and read and write the image through the platform layer. The application decides when to export and whether to retry. These responsibilities can evolve independently within the four crates.
+For a crop, the UI provides a rectangle in core pixel coordinates. The media layer checks its bounds and copies the selected samples without changing precision. The application schedules edits and export. The platform layer publishes the encoded file without replacing existing data.
+
+The [unified plugin system](plugin-system.md) places image, video, audio and container providers in the Media family and future network or cloud providers in the Storage family. [`glint-plugin-api`](../../crates/glint-plugin-api/) currently contains only the safe placeholder model. Native library loading and worker-process management stay in `glint-platform` after the manifest and ABI contracts are reviewed.
+
+The [media surface proposal](media-surface.md#ownership) separates the viewer’s placement and controls from native presentation. The application coordinates a CPU default, optional integrated and discrete GPUs, and recovery without discarding edits.
 
 ## Workspace rules
 

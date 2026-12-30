@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 glint-core.workspace = true
+glint-media.workspace = true
 cpui.workspace = true
 cpui-icons.workspace = true
 

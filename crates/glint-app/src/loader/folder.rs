@@ -75,7 +75,7 @@ impl Cache {
             let entry = entry?;
             let name = entry.file_name();
             if Path::new(&name).extension().is_some_and(|ext| {
-                ["png", "jpg", "jpeg", "bmp"]
+                glint_media::EXTENSIONS
                     .iter()
                     .any(|s| ext.eq_ignore_ascii_case(OsStr::new(s)))
             }) && entry.file_type()?.is_file()

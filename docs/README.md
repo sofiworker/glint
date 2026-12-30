@@ -9,6 +9,11 @@
 | Version history · 版本记录 | [Changelog](changelog/en.md) | [更新日志](changelog/zh-CN.md) |
 | Build and test · 构建与测试 | [Contributing](../.github/CONTRIBUTING.md) | [协作指南](zh-CN/CONTRIBUTING.md) |
 | Rust · 工程规范 | [Development standards](development/README.md) | [开发规范与评审目录](zh-CN/development/README.md) |
+| Media · 多媒体 | [Media architecture and native plugin proposal](development/media-plugins.md) | [多媒体架构与原生插件提案（英文）](development/media-plugins.md) |
+| Plugins · 插件系统 | [Unified plugin system](development/plugin-system.md) | [统一插件系统（英文）](development/plugin-system.md) |
+| Image viewer · 图片查看器 | [On-demand image decoding and display proposal](development/image-pipeline.md) | [图片按需解码与显示提案（英文）](development/image-pipeline.md) |
+| Rendering · 媒体渲染 | [Media surface design](development/media-surface.md) | [媒体渲染区域设计（英文）](development/media-surface.md) |
+| CPUI · External media · 外部媒体图层 | [External media layer proposal](development/cpui-external-media-layer.md) | [CPUI 外部媒体图层提案（英文）](development/cpui-external-media-layer.md) |
 | References · 上游资料 | [Reference copies](references/README.md) | [离线原文与许可](references/README.md) |
 | Interface · 界面开发 | [CPUI integration](cpui.md) | [CPUI 接入](zh-CN/cpui.md) |
 | Design · 设计调研 | [Desktop design references](references/design.md) | [桌面设计资料与建议（英文）](references/design.md) |

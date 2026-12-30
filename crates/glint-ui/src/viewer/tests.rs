@@ -23,7 +23,7 @@ fn file(name: &str) -> Option<ImageFile> {
 
 fn viewer(motion: bool) -> Harness<Viewer> {
     let mut viewer = Viewer::default();
-    let mut image = RgbaImage::allocate(PixelSize::new(1600, 900).unwrap()).unwrap();
+    let mut image = PixelFrame::allocate(PixelSize::new(1600, 900).unwrap()).unwrap();
     image.refresh_opacity();
     viewer.finish(Ok(ImageResult::Opened(file("example.png"), image)));
     let mut h = Harness::with(Setup::new().size(800, 600).motion(motion), viewer);
@@ -73,7 +73,7 @@ fn clipboard_info_at_minimum_size_has_no_file_details() {
     let mut h = viewer(false);
     h.app.finish(Ok(ImageResult::Opened(
         None,
-        RgbaImage::allocate(PixelSize::new(9, 3).unwrap()).unwrap(),
+        PixelFrame::allocate(PixelSize::new(9, 3).unwrap()).unwrap(),
     )));
     h.resize(360, 260);
     h.settle();
@@ -108,7 +108,7 @@ fn crop_drag_resize_and_keyboard_adjustment_use_source_pixels() {
     assert_eq!(preview.size, PixelSize::new(1200, 675).unwrap());
     h.app
         .viewer
-        .finish_resize(&preview.source, RgbaImage::allocate(preview.size).unwrap());
+        .finish_resize(&preview, PixelFrame::allocate(preview.size).unwrap());
     h.press_at((20., 100.));
     h.release_at((20., 100.));
     h.settle();
@@ -223,7 +223,7 @@ fn first_image_after_loading_exposes_a_complete_toolbar_without_pointer_input() 
     h.frame();
     h.app.finish(Ok(ImageResult::Opened(
         file("new.png"),
-        RgbaImage::allocate(PixelSize::new(1600, 900).unwrap()).unwrap(),
+        PixelFrame::allocate(PixelSize::new(1600, 900).unwrap()).unwrap(),
     )));
     let repaint = h.frame().repaint;
     if h.find(Role::Button, "Zoom out").is_none() {
@@ -249,7 +249,7 @@ fn save_keeps_the_selected_snapshot_across_navigation_and_allows_retry() {
     assert!(h.frame().file_dialog.is_none());
     h.app.finish(Ok(ImageResult::Opened(
         None,
-        RgbaImage::allocate(PixelSize::new(1, 2).unwrap()).unwrap(),
+        PixelFrame::allocate(PixelSize::new(1, 2).unwrap()).unwrap(),
     )));
     h.app
         .export
@@ -378,7 +378,7 @@ fn paste_from_an_offscreen_clipboard_detaches_folder_and_animates() {
     h.app.clipboard = None;
     h.app.viewer.finish(Ok(ImageResult::Opened(
         None,
-        RgbaImage::allocate(PixelSize::new(1, 1).unwrap()).unwrap(),
+        PixelFrame::allocate(PixelSize::new(1, 1).unwrap()).unwrap(),
     )));
     h.frame();
     assert!(h.app.viewer.opacity < 1.);
@@ -578,7 +578,7 @@ fn floating_controls_use_the_window_palette_and_clear_completely_on_idle() {
 }
 
 fn check_floating_controls(theme: cpui::Theme) {
-    let mut image = RgbaImage::allocate(PixelSize::new(800, 560).unwrap()).unwrap();
+    let mut image = PixelFrame::allocate(PixelSize::new(800, 560).unwrap()).unwrap();
     for row in image.pixels_mut().as_chunks_mut::<{ 800 * 4 }>().0 {
         for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let level = match x {
@@ -673,7 +673,7 @@ fn zoom_cost() {
 
     let _locale = i18n::test_locale("en-US");
     for (width, height) in [(3840, 2160), (7680, 4320)] {
-        let mut image = RgbaImage::allocate(PixelSize::new(width, height).unwrap()).unwrap();
+        let mut image = PixelFrame::allocate(PixelSize::new(width, height).unwrap()).unwrap();
         let (pixels, _) = image.pixels_mut().as_chunks_mut::<4>();
         for (index, pixel) in pixels.iter_mut().enumerate() {
             let x = index % width as usize;
@@ -728,6 +728,141 @@ fn zoom_cost() {
 }
 
 #[test]
+fn grayscale_at_native_size_waits_for_rgba_and_keeps_the_original() {
+    let _locale = i18n::test_locale("en-US");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../glint-media/tests/fixtures/orientation-1.jpg");
+    let (image, format) = glint_media::decode_with_format(&path).unwrap();
+    let mut viewer = Viewer::default();
+    viewer.finish(Ok(ImageResult::Opened(
+        Some(ImageFile {
+            path,
+            format,
+            bytes: None,
+        }),
+        image,
+    )));
+    let mut h = Harness::with(Setup::new().size(800, 600).motion(false), viewer);
+    h.settle();
+    let job = h.app.take_resize().unwrap();
+    assert_eq!(job.size, job.source.size());
+    assert_eq!(job.source.pixel_format(), "Gray8");
+    let raster = job.source.display(job.size, &|| false).unwrap();
+    let gray = u32::from(raster.pixels()[0]) * 0x010101;
+    h.app.finish_resize(&job, raster);
+    h.settle();
+    assert!(
+        h.snapshot()
+            .pixels
+            .iter()
+            .filter(|p| **p & 0xffffff == gray)
+            .count()
+            >= 64
+    );
+    assert!(h.app.take_resize().is_none());
+    assert_eq!(h.app.photo.as_ref().unwrap().image.pixels().len(), 32 * 16);
+}
+
+#[test]
+fn zoomed_rgb_pans_request_only_visible_pixels_and_reject_a_late_region() {
+    use std::io::Write;
+    let _locale = i18n::test_locale("en-US");
+    // A 2400 x 400 QOI with a red left half and a blue right half.
+    let path = std::env::temp_dir().join(format!("glint-pan-{}.qoi", std::process::id()));
+    let mut bytes = b"qoif".to_vec();
+    bytes.extend(2400u32.to_be_bytes());
+    bytes.extend(400u32.to_be_bytes());
+    bytes.extend([3, 0]);
+    for _ in 0..400 {
+        for color in [[255, 0, 0], [0, 0, 255]] {
+            bytes.push(0xfe);
+            bytes.extend(color);
+            // 1 explicit sample, 19 runs of 62 and a run of 21.
+            bytes.extend([0xfd; 19]);
+            bytes.push(0xd4);
+        }
+    }
+    bytes.extend([0, 0, 0, 0, 0, 0, 0, 1]);
+    std::fs::File::create_new(&path)
+        .unwrap()
+        .write_all(&bytes)
+        .unwrap();
+    let (image, _) = glint_media::decode_with_format(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let mut viewer = Viewer::default();
+    viewer.finish(Ok(ImageResult::Opened(None, image)));
+    let mut h = Harness::with(Setup::new().size(800, 600).motion(false), viewer);
+    let render = |job: &Resize| {
+        job.source
+            .display_region(job.size, job.region, &|| false)
+            .unwrap()
+    };
+    h.settle();
+    let fit = h.app.take_resize().unwrap();
+    h.app.finish_resize(&fit, render(&fit));
+    h.settle();
+    h.click(Role::Button, "33%");
+    h.settle();
+    let centered = h.app.take_resize().unwrap();
+    assert_eq!(centered.size, centered.source.size());
+    assert_eq!(centered.region.size, PixelSize::new(1200, 400).unwrap());
+    h.drag_at((650., 300.), (300., 300.));
+    h.settle();
+    let right = h.app.take_resize().unwrap();
+    assert!(right.region.x > centered.region.x);
+    assert_eq!(right.region.size, centered.region.size);
+    h.app.finish_resize(&right, render(&right));
+    // Paint different colors into the late completion to expose a stale placement.
+    let mut late = render(&centered);
+    late.pixels_mut().fill(255);
+    h.app.finish_resize(&centered, late);
+    h.settle();
+    let snapshot = h.snapshot();
+    assert_eq!(snapshot.pixels[300 * 800 + 20] & 0xffffff, 0xff0000);
+    assert_eq!(snapshot.pixels[300 * 800 + 100] & 0xffffff, 0x0000ff);
+    h.drag_at((300., 300.), (310., 300.));
+    h.settle();
+    assert!(h.app.take_resize().is_none());
+    h.shortcut(Shortcut::command('0'));
+    h.settle();
+    assert!(h.app.take_resize().is_none());
+}
+
+#[test]
+fn native_rgba_uses_the_installed_view_and_retries_after_cancelled_navigation() {
+    let _locale = i18n::test_locale("en-US");
+    let size = PixelSize::new(600, 440).unwrap();
+    let mut viewer = Viewer::default();
+    viewer.set_native_view_required(true);
+    viewer.finish(Ok(ImageResult::Opened(
+        file("example.png"),
+        PixelFrame::allocate(size).unwrap(),
+    )));
+    let mut h = Harness::with(Setup::new().size(600, 480).motion(false), viewer);
+    h.settle();
+    let before = h.app.take_resize().unwrap();
+    assert_eq!(before.region.size, size);
+    let mut view = PixelFrame::allocate(size).unwrap();
+    view.pixels_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .fill([12, 56, 78, 255]);
+    h.app
+        .loading(&ImageRequest::Browse("example.png".into(), 1));
+    assert!(!h.app.resize_is_current(&before, &view));
+    h.app.finish(Err(io::ErrorKind::Interrupted.into()));
+    h.settle();
+    let retry = h.app.take_resize().unwrap();
+    assert!(Arc::ptr_eq(&before.source, &retry.source));
+    assert!(h.app.finish_resize(&retry, view));
+    h.settle();
+    // Different display pixels make a direct source-paint bypass observable.
+    assert_eq!(h.snapshot().pixels[240 * 600 + 300] & 0xffffff, 0x0c384e);
+    assert_eq!(&retry.source.pixels()[..4], &[0; 4]);
+    assert!(h.app.take_resize().is_none());
+}
+
+#[test]
 fn filtered_pixels_follow_dpi_ignore_late_frames_and_never_replace_the_source() {
     let _locale = i18n::test_locale("en-US");
     let mut h = Harness::with(
@@ -741,13 +876,13 @@ fn filtered_pixels_follow_dpi_ignore_late_frames_and_never_replace_the_source() 
     let job = h.app.take_resize().unwrap();
     assert_eq!(job.size, PixelSize::new(1200, 675).unwrap());
     assert!(h.app.take_resize().is_none());
-    let mut raster = RgbaImage::allocate(job.size).unwrap();
+    let mut raster = PixelFrame::allocate(job.size).unwrap();
     raster
         .pixels_mut()
         .as_chunks_mut::<4>()
         .0
         .fill([255, 0, 0, 255]);
-    h.app.finish_resize(&job.source, raster);
+    h.app.finish_resize(&job, raster);
     h.settle();
     let snap = h.snapshot();
     assert_eq!(
@@ -762,8 +897,10 @@ fn filtered_pixels_follow_dpi_ignore_late_frames_and_never_replace_the_source() 
     h.settle();
     let smaller = h.app.take_resize().unwrap();
     assert_eq!(smaller.size, PixelSize::new(960, 540).unwrap());
+    let late = PixelFrame::allocate(job.size).unwrap();
+    assert!(!h.app.resize_is_current(&job, &late));
     h.app
-        .finish_resize(&job.source, RgbaImage::allocate(job.size).unwrap());
+        .finish_resize(&job, PixelFrame::allocate(job.size).unwrap());
     // The late frame has the same size as the cached red frame, but is transparent.
     let photo = h.app.photo.as_ref().unwrap();
     let cached = photo.raster.pixels.as_ref().unwrap();
@@ -774,7 +911,7 @@ fn filtered_pixels_follow_dpi_ignore_late_frames_and_never_replace_the_source() 
     )));
     h.settle();
     h.app
-        .finish_resize(&job.source, RgbaImage::allocate(smaller.size).unwrap());
+        .finish_resize(&smaller, PixelFrame::allocate(smaller.size).unwrap());
     assert!(h.app.photo.as_ref().unwrap().raster.pixels.is_none());
     assert!(h.app.take_resize().is_some());
 }
@@ -789,7 +926,7 @@ fn provisional_jpeg_preserves_navigation_origin_and_rolls_back_on_failure() {
     h.app.preview(
         "next.jpg".into(),
         PixelSize::new(8640, 5760).unwrap(),
-        RgbaImage::allocate(PixelSize::new(800, 533).unwrap()).unwrap(),
+        PixelFrame::allocate(PixelSize::new(800, 533).unwrap()).unwrap(),
     );
     h.settle();
     h.get(Role::Image, "next.jpg");

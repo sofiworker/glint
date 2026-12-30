@@ -3,6 +3,9 @@
 
 mod desktop;
 mod loader;
+#[cfg(all(windows, feature = "sdl3"))]
+mod playback;
+mod surface;
 mod task;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

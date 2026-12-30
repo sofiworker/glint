@@ -8,6 +8,11 @@
 | --- | --- |
 | Git 规范 | [Git conventions](../../development/git-conventions.md) |
 | 架构与依赖 | [Architecture and dependencies](../../development/architecture.md) |
+| 多媒体架构与原生插件提案 | [Media architecture and native plugins](../../development/media-plugins.md) |
+| 统一插件系统 | [Unified plugin system](../../development/plugin-system.md) |
+| 图片按需解码与显示提案 | [On-demand image decoding and display](../../development/image-pipeline.md) |
+| 媒体渲染区域设计提案 | [Media surface design](../../development/media-surface.md) |
+| CPUI 外部媒体图层提案 | [CPUI external media layer proposal](../../development/cpui-external-media-layer.md) |
 | 编码风格 | [Coding style](../../development/coding-style.md) |
 | API 设计 | [API design](../../development/api-design.md) |
 | 错误处理 | [Error handling and privacy](../../development/error-handling.md) |

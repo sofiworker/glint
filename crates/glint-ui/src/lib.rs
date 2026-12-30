@@ -8,4 +8,4 @@ mod panel;
 mod viewer;
 
 pub use panel::Panel;
-pub use viewer::{ImageFile, ImageRequest, ImageResult, Resize, Viewer};
+pub use viewer::{ImageFile, ImageRequest, ImageResult, PlaybackAction, Resize, Viewer};

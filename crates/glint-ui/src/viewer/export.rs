@@ -6,8 +6,8 @@ use super::*;
 pub(super) enum Export {
     #[default]
     Idle,
-    Choosing(Arc<RgbaImage>),
-    Ready(PathBuf, Arc<RgbaImage>),
+    Choosing(Arc<PixelFrame>),
+    Ready(PathBuf, Arc<PixelFrame>),
     Writing,
     Finished(Result<(), io::ErrorKind>),
 }
@@ -68,7 +68,7 @@ impl Viewer {
     }
 
     /// Transfers a confirmed destination and its shared pixel snapshot exactly once.
-    pub fn take_export(&mut self) -> Option<(PathBuf, Arc<RgbaImage>)> {
+    pub fn take_export(&mut self) -> Option<(PathBuf, Arc<PixelFrame>)> {
         let Export::Ready(path, image) = &mut self.export else {
             return None;
         };

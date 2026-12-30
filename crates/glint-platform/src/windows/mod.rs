@@ -1,10 +1,14 @@
 //! Native media support on Windows.
 
 mod capture;
-mod imaging;
+mod export;
+#[cfg(feature = "sdl3")]
+mod video;
+#[cfg(feature = "sdl3")]
+pub use video::{decode_system_video, decode_system_video_from};
 
 pub use capture::screen_capture_supported;
-pub use imaging::{decode_image, decode_progressive, decode_with_format, save_png_copy};
+pub use export::save_png_copy;
 
 /// Reads the Windows preference for animations inside application windows.
 ///

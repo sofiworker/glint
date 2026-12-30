@@ -14,14 +14,23 @@ workspace = true
 name = "glint"
 path = "src/main.rs"
 
+[features]
+default = ["sdl3"]
+sdl3 = ["glint-platform/sdl3", "glint-media/video"]
+
 [dependencies]
 glint-core.workspace = true
+glint-media.workspace = true
 cpui.workspace = true
 cpui-desktop.workspace = true
 cpui-render.workspace = true
 glint-platform.workspace = true
 glint-ui.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+cpui-test.workspace = true
+png.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 winresource.workspace = true

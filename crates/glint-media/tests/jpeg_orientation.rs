@@ -1,9 +1,8 @@
-//! Check the complete Windows JPEG decode, including the EXIF metadata reader.
-#![cfg(windows)]
+//! Check the complete JPEG decode, including the EXIF metadata reader.
 #![forbid(unsafe_code)]
 
 use glint_core::image::{ImageFormat, PixelSize};
-use glint_platform::decode_with_format;
+use glint_media::decode_with_format;
 use std::path::Path;
 
 #[test]
@@ -29,10 +28,11 @@ fn jpeg_exif_orients_dimensions_and_all_four_corners() {
             PixelSize::new(width, height).unwrap(),
             "EXIF orientation {orientation}"
         );
-        let pixels = image.pixels().as_chunks::<4>().0;
+        assert_eq!(image.pixel_format(), "Gray8");
+        let pixels = image.pixels();
         let w = width as usize;
         let corners = [0, w - 1, pixels.len() - w, pixels.len() - 1];
-        let actual = corners.map(|i| pixels[i][0] / 64);
+        let actual = corners.map(|i| pixels[i] / 64);
         assert_eq!(actual, expected, "EXIF orientation {orientation}");
     }
 }

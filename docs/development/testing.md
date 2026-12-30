@@ -21,7 +21,8 @@ Run [the local checks](../../scripts/test-local.ps1) from the root after the las
 | --- | --- |
 | `./scripts/test-local.ps1` | Working tree, including new files |
 | `./scripts/test-local.ps1 -Staged` | Proposed commit, without creating a commit |
-| `./e2e/run.ps1` | Real Windows application only |
+| `./e2e/run.ps1` | Windows application with the default SDL3 media path and video scenarios |
+| `./e2e/run.ps1 -NoDefaultFeatures` | Windows application with the image-only CPUI reference path |
 | `./e2e/run.ps1 -Release` | Same desktop scenarios against the optimized executable |
 | `./scripts/test-gui.ps1` | CPUI offscreen interactions and snapshots only |
 
@@ -33,9 +34,41 @@ Run [the local checks](../../scripts/test-local.ps1) from the root after the las
 
 Use an interactive Windows desktop with a functioning system tray and Windows PowerShell 5.1. Quit Glint first and avoid launching it during the run. The [entry point](../../e2e/run.ps1) asks Cargo for the path of the built `glint.exe`. Test windows and the native save dialog appear briefly. The suite refuses to take over an existing Glint session. A missing desktop, timeout or failed assertion fails the Windows check.
 
-The [scenarios](../../e2e/scenarios.ps1) change language and theme, return to the tray and reactivate the resident process. A second launch forwards a relative filename containing a space. The viewer navigates past a corrupt JPEG, rotates a transparent image, shows the new dimensions and saves a copy through the Windows dialog. The suite checks the PNG format, dimensions, corner pixels and transparency and compares the original file byte for byte. It then reopens the copy, applies a centered square crop, saves a second PNG and checks the crop boundaries, alpha and unchanged input. Quit must end the process successfully.
+The [scenarios](../../e2e/scenarios.ps1) change language and theme, return to the tray and reactivate the resident process. A second launch forwards a relative filename containing a space. The viewer navigates past a corrupt JPEG, rotates a transparent image, shows the new dimensions and saves a copy through the Windows dialog. The suite checks the PNG format, dimensions, corner pixels and transparency and compares the original file byte for byte. It then reopens the copy, applies a centered square crop, saves a second PNG and checks the crop boundaries, alpha and unchanged input. The suite reopens the viewer for Gray16, Gray8 and RGB8 PNGs, checks the sample layout in the information sheet and verifies the bit depth and color type in each saved PNG header. The last scenario opens a translucent 1920 × 1080 PNG, enters full screen, invokes Zoom in and Fit, exits full screen and saves a copy. It checks the output size, center alpha of 128 and unchanged source. The video scenario then opens the synthetic WebM, pauses, enters and exits full screen, resumes, replays, switches to an image and closes during playback. Quit must end the process successfully.
 
 Keep new user flows in `e2e/scenarios.ps1` and process and accessibility helpers in [windows.ps1](../../e2e/windows.ps1). Use named UI Automation controls scoped to the test process and wait for observable results with a deadline. Use synthetic files in the per-run temporary directory. Keep the clipboard, screenshots and user files out of the suite. Cleanup stops only processes started by the run and removes its temporary directory.
+
+## SDL3 software trial
+
+On Windows x64 MSVC, install CMake on `PATH` alongside the usual Visual Studio C++ Build Tools and Windows SDK. The default Windows build uses the [SDL software path](media-surface.md#current-software-path) and builds SDL from source. No separate SDL DLL is required. Run the desktop checks sequentially. `--no-default-features` deliberately excludes SDL and the video provider.
+
+```powershell
+cargo test --workspace --all-targets --locked
+./e2e/run.ps1 -Release
+./e2e/run.ps1 -NoDefaultFeatures -Release
+```
+
+The [offscreen viewer tests](../../crates/glint-app/src/surface/viewer_tests.rs) open synthetic Gray8 and RGB8 images and wait for a filtered overview. Clicking the zoom percentage requests the native region directly from SDL. The tests check every visible pixel after the toolbar hides, restore it with Tab and compare the entire frame with a run that rejects an upload and injects a worker blit failure. Transparent RGBA8 views must match the reference composited frame at fit and 100% on both light and dark themes. Playback tests decode a synthetic WebM through OxideAV, upload I420 into SDL, verify borrowed RGBA output, bounded frame coalescing and its counters, pause, cancellation, seek and reopen. Media tests also convert padded I420 and NV12 rows to the same RGBA8 values used by the CPU recovery path, while the application test starts with a disabled presenter and confirms that the CPUI cache remains drawable and is released on detach. The desktop suite checks image controls plus video pause, seek controls, full-screen, resume, replay, image switching and close during playback. Neither suite selects a GPU or reads the physical display.
+
+## SDL3 presenter probe
+
+The [standalone presenter probe](probes/sdl-media-surface.cpp) is separate from the Rust viewer's offscreen SDL software renderer. It uses the official SDL 3.4.22 Windows development package and checks one hidden SDL window at a time with the software and D3D11 renderers. The probe creates a still-image texture, updates a streaming RGBA8 texture with four successive frames and updates an NV12 texture with three luma levels. It reads a representative pixel before each present. This checks the prepared-frame presentation boundary. It does not decode a video, schedule timestamps, synchronize audio, exercise CPUI composition or select a requested adapter.
+
+From an x64 Native Tools Command Prompt for Visual Studio, set `SDL_ROOT` to an extracted SDL 3.4.22 VC package and run the following from the repository root.
+
+```bat
+set "PROBE_DIR=%TEMP%\glint-sdl-media-probe-%RANDOM%-%RANDOM%"
+mkdir "%PROBE_DIR%"
+cl /nologo /W4 /EHsc /std:c++17 /O2 /MD ^
+  /Fo:"%PROBE_DIR%\sdl-media-surface-probe.obj" ^
+  /Fe:"%PROBE_DIR%\sdl-media-surface-probe.exe" ^
+  /I"%SDL_ROOT%\include" docs\development\probes\sdl-media-surface.cpp ^
+  /link /LIBPATH:"%SDL_ROOT%\lib\x64" SDL3.lib user32.lib gdi32.lib shell32.lib ole32.lib
+copy /Y "%SDL_ROOT%\lib\x64\SDL3.dll" "%PROBE_DIR%"
+"%PROBE_DIR%\sdl-media-surface-probe.exe"
+```
+
+The Windows 11 x64 run on the Radeon 780M passed the still texture, four RGBA8 frames and three NV12 frames on both renderers. Keep this result separate from the CPUI integration and real playback checks.
 
 ## GUI regression checks
 
@@ -47,7 +80,7 @@ From the repository root, run the same [PowerShell script](../../scripts/test-gu
 
 The CI GUI step runs before the other workspace tests. On visual failure, download `windows-gui-differences` within seven days. A compile error or interaction failure may produce only console diagnostics.
 
-The [viewer integration tests](../../crates/glint-ui/tests/viewer_gui.rs) use a synthetic image, deterministic CPUI time, and named accessibility controls. Check light and dark appearance, 100%, 125% and 150% scale, the 560-pixel breakpoint, fullscreen recovery, crop selection and navigation after failure. English Windows frames use exact PNG comparisons. Chinese controls are checked by role and localized name. The built-in test fonts lack Chinese glyphs. Use the [desktop suite](#desktop-end-to-end-tests) for the resident process, WIC and native save dialog.
+The [viewer integration tests](../../crates/glint-ui/tests/viewer_gui.rs) use a synthetic image, deterministic CPUI time, and named accessibility controls. Check light and dark appearance, 100%, 125% and 150% scale, the 560-pixel breakpoint, fullscreen recovery, crop selection and navigation after failure. English Windows frames use exact PNG comparisons. Chinese controls are checked by role and localized name. The built-in test fonts lack Chinese glyphs. Use the [desktop suite](#desktop-end-to-end-tests) for the resident process, image codecs and native save dialog.
 
 Compare `*.new.png` and the red marks in `*.diff.png` with the [reviewed references](../../crates/glint-ui/tests/snapshots/windows/). Never commit generated differences. For an intentional design change, inspect the new frame first, then record only the affected case in a separate shell. Replace the test name as needed. Rerun the normal suite and review the reference change.
 

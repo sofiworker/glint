@@ -26,6 +26,11 @@ pub(crate) struct Toolbar {
 }
 
 impl Toolbar {
+    /// A keyboard or accessibility activation can arrive without pointer motion.
+    pub(crate) fn activated(&mut self, ui: &Ui<'_>) {
+        self.last_active = Some(ui.elapsed());
+    }
+
     /// Keep navigation visible under a parked pointer for repeated clicks.
     pub(crate) fn update(&mut self, ui: &mut Ui<'_>, menu_open: bool) {
         const IDLE: Duration = Duration::from_millis(1600);

@@ -19,7 +19,15 @@
 
 ## 图片查看器
 
-[图片信息面板](../../crates/glint-ui/src/viewer/info.rs)使用 CPUI 的侧边面板、滚动区域和可选择文本。按 Ctrl + I 打开，按 Esc 优先关闭面板，保留全屏或窗口状态。后台任务提供 WIC 识别的格式和可读取的文件大小，界面直接读取当前尺寸和已缓存的透明度检测结果。翻转与旋转共用后台任务，翻转后保持缩放与平移位置。
+Glint 通过 [`custom_area`](https://cpui.io/components/custom-area/) 和 `App::paint` 绘制图片。CPUI 0.4.3 的 [`Frame::pixels` 和 `pixels_scaled`](https://github.com/DEEIX-AI/cpui/blob/1ae45c625a4f63c00e7c4814a406711393dda7bc/crates/cpui-render/src/draw/frame.rs#L408-L450) 接收紧密排列、Alpha 未预乘的 RGBA8 像素。[`Bitmap::from_png`](https://github.com/DEEIX-AI/cpui/blob/1ae45c625a4f63c00e7c4814a406711393dda7bc/crates/cpui/src/ui/image.rs#L69-L96) 可以解码灰度 PNG，所得位图仍为 RGBA8。详见[输入验证与扩展提案（英文）](../development/image-pipeline.md#cpui-043-and-extension-options)。
+
+Windows 默认构建已启用 sdl3。SDL 在离屏软件表面上绘制图片区域和定时视频帧。图片输出复制到显示缓存，视频输出在 CPUI 绘制回调期间同步借用。CPUI 在媒体、棋盘格背景和控件之间完成合成。原尺寸的 Gray8、RGB8 和 RGBA8 区域直接交给 SDL，缩小采样仍由后台任务完成。若视频表面创建、上传或读取失败，后台任务会将最近一帧已验证的 I420/NV12 转成 RGBA8 缓存，由 CPUI 继续绘制。关闭查看器时会释放视频帧和缓存。编辑和导出继续使用原始像素。--no-default-features 可保留仅图片的 CPUI 参考路径，用于诊断。
+
+[独立渲染实验（英文）](../development/media-surface.md#presenter-feasibility-check)在软件渲染器和 D3D11 上验证了静态图片、连续 RGBA8 帧与 NV12 帧。[子窗口实验（英文）](../development/media-surface.md#cpui-composition-and-input)说明了在半透明控件下直接显示 SDL 内容仍需解决的图层合成问题。
+
+[CPUI 外部媒体图层提案（英文）](../development/cpui-external-media-layer.md)是本地草稿，包含最小复现步骤、范围和验收条件。尚未向上游提交 Issue 或 PR。
+
+[图片信息面板](../../crates/glint-ui/src/viewer/info.rs)使用 CPUI 的侧边面板、滚动区域和可选择文本。按 Ctrl + I 打开，按 Esc 优先关闭面板，保留全屏或窗口状态。后台任务提供识别出的格式、像素布局、色彩配置处理状态和可读取的文件大小，界面直接读取当前尺寸和已缓存的透明度检测结果。翻转与旋转共用后台任务，翻转后保持缩放与平移位置。
 
 [导出控件](../../crates/glint-ui/src/viewer/export.rs)使用 CPUI 原生保存对话框，并保留当时的图片快照。按 Ctrl + S 或选择「另存为 PNG 副本」均可保存。查看器通过 `Ui::request_close` 请求关闭，让桌面层等待已确认的写入完成。
 
@@ -27,11 +35,11 @@
 
 [图片操作](../../crates/glint-ui/src/viewer/actions.rs)将用户指令交给[图片工作线程](../../crates/glint-app/src/loader.rs)。CPUI 在界面线程与系统剪贴板交换图片，工作线程借助已有的 `cpui-render` PNG 模块编码或解码像素。该模块在 0.4.3 版中公开可用，但未在 Rustdoc 展示。升级 CPUI 时需核对接口、尺寸上限和透明度往返测试。CPUI 不返回系统剪贴板的写入结果。
 
-[查看器](../../crates/glint-ui/src/viewer.rs)将文件操作放在可拖动的标题栏，向左旋转、裁剪、缩放、适应窗口和全屏放在底部工具栏。工具栏在鼠标悬停时保持可见，移开并空闲 1.6 秒后淡出，移动指针或按 Tab 可唤回。缩小时按物理像素确定目标尺寸，优先复用匹配的 WIC 预览，其余尺寸由后台调用 CPUI 的 `scale_rgba` 做透明度加权的面积采样。[动效模块](../../crates/glint-ui/src/motion.rs)负责缩放过渡和工具栏的空闲计时。每次打开查看器窗口时读取 Windows 动画偏好。
+[查看器](../../crates/glint-ui/src/viewer.rs)将文件操作放在可拖动的标题栏，向左旋转、裁剪、缩放、适应窗口和全屏放在底部工具栏。工具栏在鼠标悬停时保持可见，移开并空闲 1.6 秒后淡出，移动指针或按 Tab 可唤回。通过键盘或辅助功能操作缩放、适应窗口和全屏控件时，即使指针没有移动，工具栏也会重新计时。缩小时按物理像素确定目标尺寸，优先复用匹配的 JPEG 预览。后台对符合条件的 RGBA8 图片使用 CPUI 滤波，将其他格式的像素直接转换成目标尺寸的[显示图像](../../crates/glint-media/src/display.rs)。放大这些图片时，只转换可见区域并在四周为平移预留少量像素。[动效模块](../../crates/glint-ui/src/motion.rs)负责缩放过渡和工具栏的空闲计时。每次打开查看器窗口时读取 Windows 动画偏好。
 
 [悬浮控件](../../crates/glint-ui/src/viewer/actions.rs)使用当前窗口的背景色，不透明度为 94%，边框和图标颜色也跟随窗口主题。翻页按钮和编辑工具栏共用这一样式。
 
-[裁剪画布](../../crates/glint-ui/src/viewer/crop.rs)用原图像素记录非空选区，与普通画布共用缩图缓存和像素对齐方式，并在图片下方留出操作空间。取消裁剪会恢复先前的视图。应用时，后台任务接收选区和原始 RGBA 缓冲区，由核心模块校验边界并逐行复制选中的像素。
+[裁剪画布](../../crates/glint-ui/src/viewer/crop.rs)用原图像素记录非空选区，与普通画布共用缩图缓存和像素对齐方式，并在图片下方留出操作空间。取消裁剪会恢复先前的视图。应用时，后台任务接收选区和原始像素缓冲区，由[多媒体模块](../../crates/glint-media/src/frame.rs)校验边界并逐行复制选中的像素。
 
 运行 `cargo test --locked --release --workspace --lib zoom_cost -- --ignored --nocapture`，在 1920 × 1080 的离屏窗口中对比 4K 和 8K 图片。[测试](../../crates/glint-ui/src/viewer/tests.rs)先预热一轮，再以模拟的 60 Hz 时钟为每张图测量 96 帧缩放，随后在 100% 倍率下测量 96 次拖动。计时包含离屏快照，不含解码、桌面合成和显示延迟。
 

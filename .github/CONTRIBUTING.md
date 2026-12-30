@@ -22,6 +22,8 @@ cargo run --locked -- --show
 | --- | --- |
 | [glint-app](../crates/glint-app/src/main.rs) | Build `glint.exe`, manage the tray and single instance, and connect the panel to system APIs. |
 | [glint-core](../crates/glint-core/src/lib.rs) | Define pixel dimensions and clip ranges without OS or UI dependencies. |
+| [glint-media](../crates/glint-media/src/lib.rs) | Decode still images, transform pixels and encode PNG copies in safe Rust. |
+| [glint-plugin-api](../crates/glint-plugin-api/src/lib.rs) | Define shared plugin families, capabilities and metadata validation without loading plugin code. |
 | [glint-ui](../crates/glint-ui/src/lib.rs) | Define the CPUI panel, themes, localized text and interface tests. |
 | [glint-platform](../crates/glint-platform/src/lib.rs) | Isolate native APIs and report unavailable backends explicitly. |
 

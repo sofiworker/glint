@@ -1,6 +1,7 @@
 use crate::{
     loader,
-    task::{Latest, Single, Tasks},
+    surface::MediaSurface,
+    task::{Single, Tasks},
 };
 use cpui::{App, AppControl, Bitmap, Frame, Options, Rect, Shortcut, Ui, Window, t};
 use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
@@ -39,7 +40,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         launch: Some(launch),
         viewer: None,
         loader: loader::new(),
-        resize: Latest::new(loader::resize::filter),
+        #[cfg(all(windows, feature = "sdl3"))]
+        playback: crate::playback::Playback::default(),
+        surface: MediaSurface::new(),
         export: Single::default(),
         exit: None,
         tasks: Tasks::default(),
@@ -57,7 +60,9 @@ struct Desktop {
     viewer: Option<Viewer>,
     // Cancel the loader before the runtime drains its blocking work.
     loader: loader::Loader,
-    resize: Latest<glint_ui::Resize, loader::resize::Filtered>,
+    #[cfg(all(windows, feature = "sdl3"))]
+    playback: crate::playback::Playback,
+    surface: MediaSurface,
     export: Single,
     exit: Option<Exit>,
     tasks: Tasks,
@@ -93,7 +98,14 @@ fn localize(tray: &Tray) {
     tray.set_tooltip(&i18n::app_name());
     tray.set_menu(
         &TrayMenu::new()
-            .item(TrayItem::new(IMAGE, t!("open-image")))
+            .item(TrayItem::new(
+                IMAGE,
+                if cfg!(all(windows, feature = "sdl3")) {
+                    t!("open-media")
+                } else {
+                    t!("open-image")
+                },
+            ))
             .item(TrayItem::new(PASTE, t!("paste-image")))
             .item(TrayItem::new(OPEN, t!("tray-open")))
             .separator()
@@ -145,11 +157,20 @@ impl App for Desktop {
         }
     }
 
-    fn paint(&mut self, _tag: u32, frame: &mut Frame<'_>, rect: Rect) {
-        if _tag == Viewer::paint_tag()
-            && let Some(viewer) = &self.viewer
+    fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+        let Some(viewer) = &mut self.viewer else {
+            return;
+        };
+        if tag == Viewer::paint_tag() {
+            viewer.paint(tag, frame, rect);
+        }
+        #[cfg(all(windows, feature = "sdl3"))]
+        if tag == Viewer::video_tag()
+            && viewer.showing_video()
+            && let Err(error) = self.surface.paint_video(viewer, frame, rect)
         {
-            viewer.paint(_tag, frame, rect);
+            self.playback.cancel();
+            viewer.finish_video(Err(error));
         }
     }
 
@@ -159,7 +180,9 @@ impl App for Desktop {
         if self.viewer.is_some() && !viewer_open {
             self.viewer = None;
             self.loader.cancel();
-            self.resize.cancel();
+            #[cfg(all(windows, feature = "sdl3"))]
+            self.playback.cancel();
+            self.surface.detach();
             self.request = None;
         }
         if self.panel.take_quit() {
@@ -236,6 +259,24 @@ impl App for Desktop {
             }
             return;
         }
+        #[cfg(all(windows, feature = "sdl3"))]
+        if let Some(action) = self.viewer.as_mut().and_then(Viewer::take_playback_action) {
+            match action {
+                glint_ui::PlaybackAction::Pause => self.playback.set_paused(true),
+                glint_ui::PlaybackAction::Resume => self.playback.set_paused(false),
+                glint_ui::PlaybackAction::Seek(position) => {
+                    if let Err(error) = self.playback.seek(position)
+                        && let Some(viewer) = &mut self.viewer
+                    {
+                        viewer.finish_video(Err(error));
+                    }
+                }
+                glint_ui::PlaybackAction::Replay(path) if matches!(request, Command::Idle) => {
+                    request = Command::Image(ImageRequest::Open(path));
+                }
+                glint_ui::PlaybackAction::Replay(_) => {}
+            }
+        }
         if matches!(request, Command::Pick | Command::Paste | Command::Image(_)) {
             if viewer_open
                 && matches!(
@@ -245,11 +286,30 @@ impl App for Desktop {
             {
                 app.focus_window(window);
             }
-            let viewer = self
-                .viewer
-                .get_or_insert_with(|| Viewer::new(self.panel.icon().cloned()));
+            let viewer = self.viewer.get_or_insert_with(|| {
+                let mut viewer = Viewer::new(self.panel.icon().cloned());
+                if cfg!(all(windows, feature = "sdl3")) {
+                    viewer.enable_video();
+                }
+                viewer
+            });
             match request {
+                #[cfg(all(windows, feature = "sdl3"))]
+                Command::Image(ImageRequest::Open(path)) if is_video(&path) => {
+                    self.loader.cancel();
+                    self.surface.clear_video();
+                    viewer.loading(&ImageRequest::Open(path.clone()));
+                    viewer.opening_video();
+                    if let Err(error) = self.playback.open(path, app.waker()) {
+                        viewer.finish_video(Err(error));
+                    }
+                }
                 Command::Image(job) => {
+                    #[cfg(all(windows, feature = "sdl3"))]
+                    {
+                        self.playback.cancel();
+                        self.surface.clear_video();
+                    }
                     viewer.loading(&job);
                     if let Err(error) =
                         self.loader
@@ -288,28 +348,46 @@ impl App for Desktop {
         }
         if let Some((path, size, image)) = self.loader.take_preview()
             && let Some(viewer) = &mut self.viewer
+            && !viewer.showing_video()
         {
-            viewer.preview(path, size, image);
+            viewer.preview(path, size, self.surface.render_prepared(image));
         }
         if let Some(result) = self.loader.take_result()
             && let Some(viewer) = &mut self.viewer
         {
             viewer.finish(result);
         }
-        if let Some(viewer) = &mut self.viewer {
-            if let Some(job) = viewer.take_resize()
-                && let Err(error) = self.resize.request(&mut self.tasks, job, app.waker())
-            {
-                eprintln!("Glint resize: {error}");
-            }
-            if let Some(result) = self.resize.take_result() {
-                match result {
-                    Ok((source, image)) => viewer.finish_resize(&source, image),
-                    Err(error) => eprintln!("Glint resize: {error}"),
-                }
+        #[cfg(all(windows, feature = "sdl3"))]
+        if let Some(viewer) = &mut self.viewer
+            && let Some((delivery, path)) = self.playback.take()
+        {
+            let uploaded = delivery.frame.map_or(Ok(()), |frame| {
+                let position = frame.position();
+                self.surface
+                    .present_video(frame, &mut self.tasks, app.waker())?;
+                viewer.video_frame(path, position);
+                Ok(())
+            });
+            if let Some(result) = uploaded.err().map(Err).or(delivery.finished) {
+                self.playback.cancel();
+                viewer.finish_video(result);
             }
         }
+        if let Some(viewer) = &mut self.viewer
+            && let Err(error) = self.surface.update(viewer, &mut self.tasks, || app.waker())
+        {
+            eprintln!("Glint display: {error}");
+        }
     }
+}
+
+#[cfg(all(windows, feature = "sdl3"))]
+fn is_video(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        glint_media::video::EXTENSIONS
+            .iter()
+            .any(|hint| ext.eq_ignore_ascii_case(hint))
+    })
 }
 
 #[cfg(test)]

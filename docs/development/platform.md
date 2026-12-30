@@ -7,11 +7,13 @@ Windows x64 MSVC is the primary target. Keep macOS and Linux in separate placeho
 | Operation | Preferred APIs | Verify |
 | --- | --- | --- |
 | Screen and window capture | Windows Graphics Capture, D3D11, DXGI | Availability, window closure, resize, device loss, texture lifetime |
-| Image I/O | Windows Imaging Component (WIC) | Formats, orientation, transparency, color, corrupt input |
+| PNG file publication | Exclusive sibling creation and MoveFileW | Conflicts, write errors, cleanup and the original file |
 | Audio capture | WASAPI | Silence, device switching, format negotiation, timestamps |
-| Codecs and playback | Media Foundation, MediaPlayer | Codec availability, seek accuracy, synchronization, cancellation, file finalization |
+| Video decoder fallback | Media Foundation Source Reader | Installed codec availability, NV12 plane layout, seek accuracy, synchronization, cancellation |
 
-The [capture backend](../../crates/glint-platform/src/windows/capture.rs) currently only queries support. The [image backend](../../crates/glint-platform/src/windows/imaging.rs) decodes PNG, JPEG and BMP. Unrotated JPEGs of at least four million pixels that fit at half size or smaller can first use a WIC Fant scaler on the source frame. Other orientations follow the full EXIF path. Editing always uses the full frame. Its [PNG writer](../../crates/glint-platform/src/windows/imaging/export.rs) converts whole rows to straight BGRA in strips, commits the WIC frame, encoder and stream, then closes all interfaces before publishing the file. Use [exclusive creation](https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-shcreatestreamonfileex) for the temporary file and [MoveFileW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefilew) for the final name. Before introducing a fallback, document the native capability gap, activation conditions, performance cost, and licensing impact.
+The [capture backend](../../crates/glint-platform/src/windows/capture.rs) currently only queries support. The [media crate](../../crates/glint-media/src/lib.rs) implements still image decoding and PNG encoding in portable Rust to preserve editable sample layouts and keep codec tests independent of platform APIs. The [Windows publisher](../../crates/glint-platform/src/windows/export.rs) opens a new sibling with exclusive access, finishes the PNG stream, flushes and closes the file, then calls [MoveFileW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefilew) without replacement. Before introducing another backend, document the capability gap, activation conditions, performance cost and licensing impact.
+
+Glint now evaluates the OxideAV pure-Rust decoder first and uses Media Foundation as a Windows system fallback before the first frame is delivered. The worker validates NV12 geometry and timestamps before passing owned frames to SDL. Media Foundation and optional codec availability remains machine-dependent. See the [decoder feasibility matrix](media-plugins.md#video-decoder-provider-feasibility).
 
 ### PNG export verification
 

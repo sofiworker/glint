@@ -235,6 +235,7 @@ impl Crop {
         ui: &mut Ui<'_>,
         photo: &mut Photo,
         revision: &mut u64,
+        prepare_native: bool,
     ) -> Option<Action> {
         let canvas = ui
             .custom_area(IMAGE_VIEW_TAG, Sizing::FILL, Sizing::FILL)
@@ -251,7 +252,14 @@ impl Crop {
             .response();
         let before = self.region;
         if let Some((image, target)) = self.placement(canvas.rect(), ui.scale_factor()) {
-            photo.raster.schedule(ui, target, self.source);
+            photo.raster.schedule(
+                ui,
+                target,
+                &photo.image,
+                image,
+                canvas.rect(),
+                prepare_native,
+            );
             self.interact(ui, image, canvas.hovered());
         }
         let mut action = None;

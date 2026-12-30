@@ -56,6 +56,8 @@ jobs:
           retention-days: 7
       - name: Remaining workspace tests
         run: cargo test --workspace --exclude glint-ui --all-targets --locked
+      - name: Image-only build without SDL
+        run: cargo test -p glint-app --all-targets --locked --no-default-features
       - run: cargo test --workspace --doc --locked
       - run: cargo doc --workspace --no-deps --locked
 

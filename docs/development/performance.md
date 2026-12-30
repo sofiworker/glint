@@ -18,6 +18,26 @@ A tightly packed 3840 × 2160 BGRA8 frame takes 33,177,600 bytes, about 31.64 Mi
 
 Compare Release builds on the same Windows machine with identical inputs. Record hardware, OS, displays, sampling tools, sample size, and reproduction steps. Mark unimplemented paths as untested. Optimize measured hot spots. Justify allocator changes, CPU specialization, and new parallelism frameworks with separate compatibility and performance evidence.
 
+The current playback worker exposes three session-local counters with each delivery. `submitted_frames` counts frames that reached the bounded handoff, `delivered_frames` counts frames returned to the UI, and `dropped_frames` counts pending frames replaced by a newer due frame. These counters describe queue coalescing. They do not measure display scanout, decoder rejection, frames skipped before a seek target, audio drift or long-run cadence. A video presenter failure adds one bounded RGBA8 recovery buffer and retains one most-recent YUV frame for conversion. Measure that peak separately from the normal SDL surface before enabling a future accelerated backend.
+
+## Still image codec comparison
+
+Windows 11 build 26300, AMD Ryzen 7 8845HS, 1920 × 1080 desktop, 976 × 688 physical window including borders, Rust 1.100.0 x64 MSVC and CPUI 0.4.3. Build with `cargo build --workspace --release --locked`. Start in the tray and forward opens in the order shown. Use the same local 16:9 System.Drawing files with a midnight-blue background and an orange-red ellipse. Sample resident process private bytes with PowerShell about every 8 ms after the secondary launch returns, record at 1.45 seconds from launch and wait one more second before continuing.
+
+| Scenario | Previous Windows codec build | Built-in Rust codecs |
+| --- | ---: | ---: |
+| Tray before opening | 4.3 MiB | 4.4 MiB |
+| 960 × 540 JPEG | 9.1 MiB | 10.7 MiB |
+| 3840 × 2160 JPEG | 40.8 MiB | 33.1 MiB |
+| 7680 × 4320 JPEG | 135.9 MiB | 104.4 MiB |
+| 7680 × 4320 RGBA PNG | 135.9 MiB | 136.3 MiB |
+| Largest observed peak switching between the 8K PNG and JPEG | 265.4 MiB | 231.7 MiB |
+| After returning to the small JPEG and closing the viewer | 4.8 MiB | 5.7 MiB |
+
+A separate run opened the same 8K JPEG, waited for editing to become available and activated the percentage button to switch from fit to 100%. Private memory at 100% was 229.4 MiB with an intermediate full-size RGBA display copy and 110.1 MiB after limiting conversion to the visible region plus a pan margin. The full RGB source remains resident. These are individual samples. Short peaks, GPU memory, system clipboard copies and display latency are outside this measurement. The 8K JPEG saves about 31.6 MiB in decoded storage by using three channels. The RGBA PNG still needs all four.
+
+The separate [offscreen probe](../cpui.md#image-viewer) measured median zoom and pan frame times of 3.06 ms and 3.01 ms at 4K and 3.41 ms and 2.98 ms at 8K in one Release run. It used 96 frames per action with synthetic RGBA8 input. It excludes decoding and background display conversion.
+
 ## Image viewer measurements
 
 Windows 11 build 26300, AMD Ryzen 9 9950X, x64 MSVC, Rust 1.101.0, CPUI 0.4.3, Release. Run the [zoom probe](../cpui.md#image-viewer) three times. Each run measures 96 frames per opaque source in a 1920 × 1080 offscreen window at scale 1. The ranges below cover the three runs. The alpha scan runs once per decoded image, outside the frame timer.
@@ -62,7 +82,7 @@ On the Windows configuration above, use six local 8640 × 5760 JPEGs named `1.jp
 
 The earlier title tracked a full decode. The new title can track the preview. These timings exclude display scanout. Generating a preview adds work before editing is available. Two full RGBA frames can overlap during replacement. In a separate burst, invoking Next again as soon as each title changed took 204–239 ms per move before and 105–128 ms after. Starting at 1, the sequences `→ → → ←`, `← ← ← →`, `← →` and `←` at 25 ms intervals settled on 3, 1, 1 and 6 respectively. These timings used the build with title-bar arrows. Navigation now sits on the canvas edges.
 
-In a capture of the first window, the green channel at x = 180 over y = 150 through 290 ranged from 53 to 204 before filtering and stayed at 128 with the WIC preview. This is a synthetic aliasing check. It does not establish color profile accuracy, parity with Windows Photos, or performance on network shares. The offscreen zoom probe times the UI and omits the desktop filtering worker.
+In a capture of the first window, the green channel at x = 180 over y = 150 through 290 ranged from 53 to 204 before filtering and stayed at 128 with the former Windows codec preview. This is a synthetic aliasing check. It does not establish color profile accuracy, parity with Windows Photos, or performance on network shares. The offscreen zoom probe times the UI and omits the desktop filtering worker.
 
 ## Background task comparison
 

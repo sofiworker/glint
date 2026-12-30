@@ -87,13 +87,23 @@ pub(super) enum Bar {
 pub(super) fn commands(
     ui: &mut Ui<'_>,
     bar: Bar,
+    video_enabled: bool,
     busy: bool,
     saving: bool,
     action: &mut Option<Action>,
     menu_open: &mut bool,
 ) {
     let items = [
-        (Action::Open, t!("open-image"), IconName::FolderOpen, false),
+        (
+            Action::Open,
+            if video_enabled {
+                t!("open-media")
+            } else {
+                t!("open-image")
+            },
+            IconName::FolderOpen,
+            false,
+        ),
         (
             Action::Save,
             t!("save-copy"),

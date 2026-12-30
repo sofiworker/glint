@@ -22,6 +22,8 @@ cargo run --locked -- --show
 | --- | --- |
 | [glint-app](../../crates/glint-app/src/main.rs) | 构建 `glint.exe`，管理托盘和单实例，协调面板与系统接口。 |
 | [glint-core](../../crates/glint-core/src/lib.rs) | 定义像素尺寸和剪辑区间，不依赖系统或 UI。 |
+| [glint-media](../../crates/glint-media/src/lib.rs) | 使用安全 Rust 解码静态图、处理像素和编码 PNG 副本。 |
+| [glint-plugin-api](../../crates/glint-plugin-api/src/lib.rs) | 定义共享插件能力族、功能项和元数据校验，不加载插件代码。 |
 | [glint-ui](../../crates/glint-ui/src/lib.rs) | 负责 CPUI 面板、主题、本地化和界面测试。 |
 | [glint-platform](../../crates/glint-platform/src/lib.rs) | 封装原生系统接口，明确返回平台不支持的情况。 |
 
