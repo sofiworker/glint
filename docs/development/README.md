@@ -4,7 +4,7 @@
 
 These standards cover all six crates, their build scripts, tests, and examples. Start with [AGENTS.md](../../AGENTS.md) for the required reading order. Consult the relevant chapters before editing and record verification evidence during review.
 
-Requirements for capture, editing, and export guide future work. See the [project README](../../README.md) for the features currently available.
+The capture, editing and export chapters distinguish implemented behavior from planned checks. See the [project README](../../README.md) for the features currently available.
 
 | Area | Review criteria |
 | --- | --- |
@@ -24,6 +24,8 @@ Requirements for capture, editing, and export guide future work. See the [projec
 | [Platform](platform.md) | Prefer native Windows media APIs. Distinguish support, authorization and successful operation. Keep macOS and Linux placeholders explicit. |
 | [Interface](ui.md) | Use CPUI components, icons, theme tokens, localization and accessible controls. Keep system calls out of layout. |
 | [Testing](testing.md) | Add boundary and failure tests. Run the [workspace checks](../../.github/CONTRIBUTING.md) and verify native behavior on the affected OS. |
+| [Screenshot capture and selection](screenshot-capture.md) | Review shortcut registration, display topology, frozen selection, markup, redaction and direct output. |
+| [Region recording](screen-recording.md) | Check explicit start, monitor identity, control exclusion, media time, pause, shutdown, publication and playback. |
 | [Review](review.md) | Report the change, evidence, reproduction steps, limitations and skipped checks. |
 
 ## Applying the standards

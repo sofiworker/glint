@@ -68,6 +68,122 @@ fn information_sheet_shows_file_details_and_escape_only_dismisses_the_sheet() {
 }
 
 #[test]
+fn screenshot_has_no_file_or_encoded_format_and_keeps_its_editable_pixels() {
+    let _locale = i18n::test_locale("en-US");
+    let mut h = viewer(false);
+    let mut image = PixelFrame::from_pixels(
+        PixelSize::new(48, 31).unwrap(),
+        [120, 30, 50, 255].repeat(48 * 31),
+    )
+    .unwrap();
+    image.refresh_opacity();
+    let original = image.pixels().as_ptr();
+    h.app.open_screenshot(image);
+    h.settle();
+    h.get(Role::Image, "Screenshot");
+    assert_eq!(
+        h.app.photo.as_ref().unwrap().image.pixels().as_ptr(),
+        original
+    );
+    assert!(h.find(Role::Button, "Next image").is_none());
+    h.shortcut(Shortcut::command('i'));
+    h.settle();
+    h.get(Role::Label, "48 × 31 px");
+    h.get(Role::Label, "RGBA8");
+    assert!(h.find(Role::Label, "File size").is_none());
+    assert!(h.find(Role::Label, "PNG").is_none());
+    h.click(Role::Button, "Done");
+    h.settle();
+    h.click(Role::Button, "Crop");
+    h.get(Role::Button, "Apply");
+}
+
+#[test]
+fn screenshot_confirmation_preserves_the_current_image_and_crop_until_replaced() {
+    let _locale = i18n::test_locale("en-US");
+    let mut h = viewer(false);
+    let frame = || PixelFrame::allocate(PixelSize::new(32, 15).unwrap()).unwrap();
+    let original = Arc::clone(&h.app.photo.as_ref().unwrap().image);
+    h.click(Role::Button, "Crop");
+    h.settle();
+    h.app.open_screenshot(frame());
+    h.settle();
+    h.get(Role::Button, "Keep current");
+    assert!(h.app.awaiting_screenshot_decision());
+    assert!(!h.key(Key::Escape).request_close);
+    h.settle();
+    assert!(!h.app.awaiting_screenshot_decision());
+    assert!(Arc::ptr_eq(&original, &h.app.photo.as_ref().unwrap().image));
+    assert!(h.app.crop.is_some());
+    h.click(Role::Button, "Cancel");
+    h.settle();
+    h.app.finish(Ok(ImageResult::Rotated(frame())));
+    let edited = Arc::clone(&h.app.photo.as_ref().unwrap().image);
+    h.app.open_screenshot(frame());
+    h.settle();
+    h.click(Role::Button, "Keep current");
+    h.settle();
+    assert!(Arc::ptr_eq(&edited, &h.app.photo.as_ref().unwrap().image));
+    let next = frame();
+    let pixels = next.pixels().as_ptr();
+    h.app.open_screenshot(next);
+    h.settle();
+    h.click(Role::Button, "Replace");
+    h.settle();
+    assert!(!h.app.awaiting_screenshot_decision());
+    h.get(Role::Image, "Screenshot");
+    assert_eq!(
+        h.app.photo.as_ref().unwrap().image.pixels().as_ptr(),
+        pixels
+    );
+}
+
+#[test]
+fn screenshot_guard_clears_only_after_the_current_pixels_were_saved() {
+    let _locale = i18n::test_locale("zh-CN");
+    let mut h = viewer(false);
+    let frame = || PixelFrame::allocate(PixelSize::new(32, 15).unwrap()).unwrap();
+    let begin_save = |h: &mut Harness<Viewer>| {
+        h.shortcut(Shortcut::command('s')).file_dialog.unwrap();
+        h.app
+            .export
+            .chosen(FileDialogOutcome::Chosen(&["snapshot.png".into()]));
+        h.app.take_export().unwrap();
+    };
+    h.app.open_screenshot(frame());
+    h.resize(360, 260);
+    h.settle();
+    begin_save(&mut h);
+    h.app
+        .finish_export(Err(io::ErrorKind::AlreadyExists.into()));
+    h.settle();
+    h.app.open_screenshot(frame());
+    h.settle();
+    for name in ["保留当前图片", "替换"] {
+        let rect = h.get(Role::Button, name).rect();
+        assert!(rect.x >= 0. && rect.y >= 0. && rect.right() <= 360. && rect.bottom() <= 260.);
+    }
+    h.click(Role::Button, "保留当前图片");
+    h.settle();
+    begin_save(&mut h);
+    h.app.finish(Ok(ImageResult::Flipped(frame())));
+    h.app.finish_export(Ok(()));
+    h.settle();
+    h.app.open_screenshot(frame());
+    h.settle();
+    h.click(Role::Button, "保留当前图片");
+    h.settle();
+    begin_save(&mut h);
+    h.app.finish_export(Ok(()));
+    h.settle();
+    h.app.open_screenshot(frame());
+    h.settle();
+    assert!(!h.app.awaiting_screenshot_decision());
+    assert!(h.find(Role::Button, "替换").is_none());
+    assert!(h.app.photo.as_ref().unwrap().unsaved);
+}
+
+#[test]
 fn clipboard_info_at_minimum_size_has_no_file_details() {
     let _locale = i18n::test_locale("zh-CN");
     let mut h = viewer(false);

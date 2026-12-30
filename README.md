@@ -23,14 +23,37 @@
   </picture>
 </p>
 
-Glint is being built for screen recording and video editing, screenshot redaction, and viewing and editing images. **The media viewer opens PNG, JPEG, BMP, GIF, WebP, TIFF, ICO, QOI, MP4, MOV, MKV, WebM, AVI, OGV and WMV files. Images retain their editing actions, while video playback provides pause, resume, replay, one-second seeking, full-screen and cancellation.** Screenshot capture, redaction, audio synchronization and long-run playback metrics remain in development.
+Glint captures and annotates screenshots, records silent MP4 clips on Windows, and supports image editing and video playback. **The media viewer opens PNG, JPEG, BMP, GIF, WebP, TIFF, ICO, QOI, MP4, MOV, MKV, WebM, AVI, OGV and WMV files. Images retain their editing actions, while video playback provides pause, resume, replay, one-second seeking, full-screen and cancellation.** Audio recording, video editing, audio synchronization and long-run playback metrics remain in development.
 
 ## Features
 
 - **One instance.** Launch Glint again to open the existing process’s window. Close the window to return to the tray.
 - **Session preferences.** Switch between English and Simplified Chinese. Choose the system theme, light mode or dark mode. Your choices last until you quit.
 - **Media viewer.** Open images and local video through the file picker, command line, a dropped file or the tray. Images support zoom, pan and editing. Video supports pause, resume, replay, one-second seek buttons and full screen. The floating toolbar fades when idle. Press F11 for full screen and Esc to leave it.
-- **Capture support.** Check whether Windows reports support for its screen capture API. The check reads no screen pixels.
+- **Screenshots.** Press **Alt+A** while Glint is running. Click a highlighted window or drag a rectangle, then press **Enter** to edit it. Right-click or press **Esc** to cancel. You can also choose **Screenshot** in preferences or the tray if another app uses the shortcut.
+- **Capture support.** The status in preferences checks Windows Graphics Capture support without reading pixels. Screenshots use a separate desktop read.
+
+## Taking a screenshot
+
+Glint freezes the desktop before showing the selection. Hover over a window to preview its bounds, then click to select it. Only the pixels visible on the desktop are captured. Anything covering the window stays in the image. Drag anywhere to draw a custom region instead. You can drag across extended displays. Mirrored outputs share one selection. Gaps between screens appear black.
+
+- Drag inside the selection to move it, or drag an edge or corner to resize it. The toolbar shows the dimensions in physical pixels.
+- Each arrow key moves the selection by one physical pixel. Hold **Shift** and press an arrow key to adjust its right or bottom edge.
+- Choose **Reselect** or drag outside the selection to start again. Once you select a tool or add a mark, the region stays fixed. Undo all marks and deselect the tool to move it again.
+- Draw a rectangle, arrow or pen stroke, or click with **Text**, type and press **Enter**. The palette cycles through six colors. **Mosaic** covers the area with opaque blocks. Check that the entire sensitive area is covered. If the toolbar overlaps your selection, use its up or down arrow to move it.
+- **Ctrl + Z** undoes a mark. **Ctrl + Y** or **Ctrl + Shift + Z** restores it. Right-click or **Esc** discards an unfinished mark first.
+- **Ctrl + C** copies the selection and **Ctrl + S** saves a new PNG without changing the open image. If Windows reports a busy clipboard, Glint retries briefly. A failed copy or cancelled save keeps the selection and marks available to retry or save as a PNG. Choose **Edit**, press **Enter** on the canvas or double-click with no tool active to open the editor. All three outputs merge the marks into the image. You can only undo individual marks while selecting.
+
+When you open a screenshot in the editor, Glint asks before replacing an unsaved image or active crop. **Keep current** or **Esc** discards the new screenshot and leaves the current image intact. Nothing is saved or copied automatically. See [screenshot limits and tested configurations](docs/development/screenshot-capture.md).
+
+## Recording a region on Windows
+
+1. Press **Alt+A**. Drag within one display or click a window to select its current bounds. The region stays fixed if that window moves. To record the whole display, drag from corner to corner.
+2. With drawing tools off and no marks, choose **Record region** and a new `.mp4` file. Cancelling the file dialog keeps the frozen selection.
+3. Review the size and name in the floating bar. Choose **Start** to record the live desktop or **Cancel** to leave without creating a video. The recording is silent. Move the bar by its grip.
+4. Use **Pause**, **Resume** and **Stop**. Closing the bar during capture or quitting Glint also stops and finishes the MP4. In the default build, choose **Play** when the viewer is closed. Hover over the file name for the actual path.
+
+Use at least 64 pixels per side. The video budget is 4096 × 2160 pixels with up to 4096 per side. Odd dimensions gain a black pixel at the right or bottom. Capture and encoding depend on Windows Graphics Capture and Media Foundation. An interruption may leave a shorter clip. If another file takes the chosen name, the completed video keeps a temporary name in the same folder. See [recording limits and checks](docs/development/screen-recording.md).
 
 ## Image controls
 
@@ -78,6 +101,7 @@ Run these commands from the directory containing `glint.exe`. For source builds,
 | `.\glint.exe` | Start in the tray, or open preferences if Glint is already running. |
 | `.\glint.exe --show` | Start with preferences visible or bring the existing window forward. |
 | `.\glint.exe --quit` | Quit the running instance. If none is running, exit immediately. |
+| `.\glint.exe --screenshot` | Start a desktop selection in the new or running instance. |
 | `.\glint.exe --open` | Open the native image picker. |
 | `.\glint.exe photo.png` | Open an image. Relative paths use the launch directory. |
 

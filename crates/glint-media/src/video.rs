@@ -1,7 +1,7 @@
 //! Bounded, CPU-owned 8-bit 4:2:0 frames shared by the video providers and SDL.
 
 use crate::PixelFrame;
-use glint_core::image::PixelSize;
+use glint_core::image::{CropRect, DesktopRect, PixelSize};
 use std::{io, time::Duration};
 
 #[cfg(feature = "video")]
@@ -28,6 +28,26 @@ pub fn dimensions(width: u32, height: u32) -> io::Result<PixelSize> {
         return Err(io::ErrorKind::Unsupported.into());
     }
     Ok(size)
+}
+
+/// Returns the silent recorder's even output dimensions. One zero-filled row
+/// or column can be added on the bottom or right, outside the selected pixels.
+///
+/// # Errors
+/// Rejects crops outside one monitor, oversized monitors, sides outside
+/// 64..=4096 pixels, and output over the shared video budget.
+pub fn recording_size(bounds: DesktopRect, area: DesktopRect) -> io::Result<PixelSize> {
+    let size = area.size();
+    let (w, h) = (size.width.get(), size.height.get());
+    let screen = bounds.size();
+    if bounds.intersection(area) != Some(area)
+        || w.min(h) < 64
+        || w.max(h) > 4096
+        || u64::from(screen.width.get()) * u64::from(screen.height.get()) > 33_554_432
+    {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    dimensions(w.next_multiple_of(2), h.next_multiple_of(2))
 }
 
 /// One frame with presentation time relative to the start of the clip.
@@ -77,6 +97,45 @@ impl VideoFrame {
             size,
             position,
             data: Storage::Nv12(copy, pitch),
+        })
+    }
+
+    /// Copies an even-aligned visible area from a decoder's padded NV12 surface.
+    /// The chroma plane starts after all coded luma rows, including hidden rows.
+    ///
+    /// # Errors
+    /// Rejects misaligned or out-of-bounds areas and invalid NV12 storage.
+    pub fn nv12_region(
+        coded: PixelSize,
+        area: CropRect,
+        position: Duration,
+        bytes: &[u8],
+        pitch: usize,
+    ) -> io::Result<Self> {
+        if !area.fits_within(coded) || (area.x | area.y) & 1 != 0 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        if area.size == coded {
+            return Self::nv12(coded, position, bytes, pitch);
+        }
+        dimensions(coded.width.get(), coded.height.get())?;
+        let size = dimensions(area.size.width.get(), area.size.height.get())?;
+        let rows = coded.height.get() as usize;
+        let len = plane_len(coded.width.get() as usize, rows + rows / 2, pitch)?;
+        let sample = bytes.get(..len).ok_or(io::ErrorKind::InvalidData)?;
+        let (width, height) = (size.width.get() as usize, size.height.get() as usize);
+        let mut copy = Vec::new();
+        copy.try_reserve_exact(width * (height + height / 2))
+            .map_err(io::Error::other)?;
+        let y = area.y as usize;
+        for row in (y..y + height).chain(rows + y / 2..rows + (y + height) / 2) {
+            let start = row * pitch + area.x as usize;
+            copy.extend_from_slice(&sample[start..start + width]);
+        }
+        Ok(Self {
+            size,
+            position,
+            data: Storage::Nv12(copy, width),
         })
     }
 
@@ -260,6 +319,48 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recording_pads_instead_of_expanding_a_negative_monitor_selection() {
+        let bounds = DesktopRect::new(-4096, -100, 4096, 2160).unwrap();
+        let area = DesktopRect::new(-319, 0, 319, 179).unwrap();
+        assert_eq!(
+            recording_size(bounds, area).unwrap(),
+            dimensions(320, 180).unwrap()
+        );
+        assert_eq!(recording_size(bounds, bounds).unwrap(), bounds.size());
+        for area in [
+            DesktopRect::new(-319, 0, 320, 180),
+            DesktopRect::new(-319, 0, 63, 180),
+        ] {
+            assert!(recording_size(bounds, area.unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn padded_decoder_surfaces_crop_both_planes_at_the_coded_stride() {
+        let coded = dimensions(6, 6).unwrap();
+        let area = CropRect {
+            x: 2,
+            y: 2,
+            size: dimensions(2, 2).unwrap(),
+        };
+        let data: Vec<_> = (0..72).collect();
+        let copy =
+            |area, bytes: &[u8]| VideoFrame::nv12_region(coded, area, Duration::ZERO, bytes, 8);
+        let frame = copy(area, &data).unwrap();
+        assert!(matches!(
+            frame.planes(),
+            Planes::Nv12 {
+                y: [18, 19, 26, 27],
+                uv: [58, 59],
+                pitch: 2
+            }
+        ));
+        assert!(copy(area, &data[..71]).is_err());
+        assert!(copy(CropRect { x: 1, ..area }, &data).is_err());
+        assert!(copy(CropRect { y: 6, ..area }, &data).is_err());
+    }
 
     #[test]
     fn rejects_invalid_geometry_and_short_nv12_chroma_before_copy() {

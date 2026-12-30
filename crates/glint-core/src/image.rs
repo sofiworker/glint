@@ -2,6 +2,11 @@
 
 use std::num::NonZeroU32;
 
+mod annotation;
+pub use annotation::{Annotation, Annotations, DesktopPoint};
+mod desktop;
+pub use desktop::DesktopRect;
+
 /// Pixel dimensions with nonzero width and height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PixelSize {

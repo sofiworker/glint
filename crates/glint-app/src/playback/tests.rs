@@ -189,3 +189,38 @@ fn local_format_matrix() {
     }
     assert!(failed.is_empty(), "failed samples: {failed:?}");
 }
+
+#[test]
+#[ignore = "requires the platform synthetic_recording_demo output"]
+fn play_synthetic_recording_through_the_default_provider_and_sdl() {
+    let path = std::env::var_os("GLINT_SYNTHETIC_MP4").unwrap();
+    let size = dimensions(640, 360).unwrap();
+    let mut presenter = SdlPresenter::new(size).unwrap();
+    let mut count = 0;
+    let mut last = Duration::ZERO;
+    decode(Path::new(&path), &|| false, &mut |frame| {
+        assert_eq!(frame.size(), size);
+        if count > 0 {
+            assert!(frame.position() > last);
+        }
+        last = frame.position();
+        let x = 52 + count * 6;
+        presenter.present_video(&frame)?;
+        presenter.with_rgba(|visible, pixels| {
+            assert_eq!(visible, size);
+            let center = (640 * 168 + x) * 4;
+            let [r, g, b, _] = pixels[center..center + 4] else {
+                panic!()
+            };
+            assert!(
+                r > 210 && g > 130 && b < 95,
+                "motion or color mismatch at frame {count}"
+            );
+        })?;
+        count += 1;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(count, 90);
+    println!("Synthetic recording decoded frames={count} final position={last:?}");
+}

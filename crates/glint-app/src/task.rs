@@ -48,17 +48,22 @@ impl Drop for Tasks {
 }
 
 /// One acknowledged operation. The owner must consume its result before quitting.
-#[derive(Default)]
-pub(crate) struct Single {
-    result: Option<oneshot::Receiver<io::Result<()>>>,
+pub(crate) struct Single<T = ()> {
+    result: Option<oneshot::Receiver<io::Result<T>>>,
 }
 
-impl Single {
+impl<T> Default for Single<T> {
+    fn default() -> Self {
+        Self { result: None }
+    }
+}
+
+impl<T: Send + 'static> Single<T> {
     pub(crate) fn start(
         &mut self,
         tasks: &mut Tasks,
         wake: Waker,
-        work: impl FnOnce() -> io::Result<()> + Send + 'static,
+        work: impl FnOnce() -> io::Result<T> + Send + 'static,
     ) -> io::Result<()> {
         if self.result.is_some() {
             return Err(io::ErrorKind::ResourceBusy.into());
@@ -77,8 +82,12 @@ impl Single {
         Ok(())
     }
 
-    pub(crate) fn take_result(&mut self) -> Option<io::Result<()>> {
+    pub(crate) fn take_result(&mut self) -> Option<io::Result<T>> {
         take_reply(&mut self.result)
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        self.result.is_some()
     }
 }
 

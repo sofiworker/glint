@@ -16,7 +16,7 @@ use windows::{
     core::PCWSTR,
 };
 
-fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
+pub(super) fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
     let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
     if name.is_empty() || name.contains(&0) {
         return Err(io::ErrorKind::InvalidInput.into());

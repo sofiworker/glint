@@ -5,6 +5,8 @@ mod desktop;
 mod loader;
 #[cfg(all(windows, feature = "sdl3"))]
 mod playback;
+mod recording;
+mod screenshot;
 mod surface;
 mod task;
 

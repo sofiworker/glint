@@ -14,6 +14,8 @@
 | Image viewer · 图片查看器 | [On-demand image decoding and display proposal](development/image-pipeline.md) | [图片按需解码与显示提案（英文）](development/image-pipeline.md) |
 | Rendering · 媒体渲染 | [Media surface design](development/media-surface.md) | [媒体渲染区域设计（英文）](development/media-surface.md) |
 | CPUI · External media · 外部媒体图层 | [External media layer proposal](development/cpui-external-media-layer.md) | [CPUI 外部媒体图层提案（英文）](development/cpui-external-media-layer.md) |
+| Screenshot · 截图采集与选区 | [Screenshot capture and selection](development/screenshot-capture.md) | [截图采集与选区（英文）](development/screenshot-capture.md) |
+| Recording · 选区录屏 | [Region recording](development/screen-recording.md) | [选区录屏（英文）](development/screen-recording.md) |
 | References · 上游资料 | [Reference copies](references/README.md) | [离线原文与许可](references/README.md) |
 | Interface · 界面开发 | [CPUI integration](cpui.md) | [CPUI 接入](zh-CN/cpui.md) |
 | Design · 设计调研 | [Desktop design references](references/design.md) | [桌面设计资料与建议（英文）](references/design.md) |

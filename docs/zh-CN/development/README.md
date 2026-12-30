@@ -22,4 +22,6 @@
 | 平台 | [Platform integration](../../development/platform.md) |
 | CPUI | [CPUI views and interaction](../../development/ui.md) |
 | 测试与 CI | [Testing and CI](../../development/testing.md) |
+| 截图采集与选区 | [Screenshot capture and selection](../../development/screenshot-capture.md) |
+| 选区录屏 | [Region recording](../../development/screen-recording.md) |
 | 评审清单 | [Review checklist](../../development/review.md) |

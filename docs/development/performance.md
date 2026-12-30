@@ -95,6 +95,62 @@ Windows 11 build 26300, Ryzen 9 9950X, Rust 1.101.0 x64 MSVC, CPUI 0.4.3. Build 
 
 Both processes exited successfully and showed no CPU time increase during separate three-second idle samples before first open and after close. These are single runs. Sampling can miss short peaks. The timings include secondary process startup and exclude display presentation. They do not establish a latency or memory improvement. The [task tests](../../crates/glint-app/src/task/tests.rs) also passed 100 consecutive Release runs with synthetic work.
 
+## Global shortcut idle cost
+
+Windows 11 build 26300, AMD Ryzen 7 8845HS with Radeon 780M, Rust 1.100.0 x64 MSVC and CPUI Desktop 0.4.3. A standalone Release probe ran the same background CPUI event loop with and without one registered `Alt+A`. The probe alternated three 10-second samples per mode. It did not start Glint, create a tray icon, or synthesize a key press.
+
+| Measurement | No global shortcut | Registered `Alt+A` |
+| --- | ---: | ---: |
+| Private memory | 1.89–1.91 MiB | 1.95–1.96 MiB |
+| Working set | 10.81–10.82 MiB | 10.91–10.93 MiB |
+| Threads | 5 | 6 |
+| Handles | 145 | 148 |
+| CPU time reported during each 10-second sample | 0.0 s observed at 0.1 s polling | 0.0 s observed at 0.1 s polling |
+
+The probe added one message-wait thread, three handles and about 0.05–0.07 MiB of private memory. These are three paired idle samples on one machine. They do not describe Glint's total resident cost or the active overlay, and they do not measure shortcut dispatch latency. The registered shortcut was confirmed through the registration result. The separate [desktop test](screenshot-capture.md#verification) exercises the registered shortcut while Glint is in the tray.
+
+## Resident screenshot measurements
+
+Windows 11 build 26300, Ryzen 7 8845HS, one 1920 × 1080 desktop at 96 DPI, Rust 1.100.0 x64 MSVC, default features, CPUI Desktop 0.4.3. Build with `cargo build --workspace --release --locked`. Launch the resident executable without arguments, wait two seconds, then take three successive 10-second idle samples. Confirm the registered shortcut in preferences after measuring. Each run measures the whole process across one launch. The smaller standalone comparison above isolates the shortcut. The first run used the initial manual selection overlay.
+
+| Sample | Private bytes (MiB) | Working set (MiB) | Handles | GDI objects | USER objects |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tray before any window | 3.05–3.14 | 12.55–12.61 | 231 | 7 | 10 |
+| Frozen selection, five samples | 20.82–21.23 | 46.35–47.02 | 352–354 | 16 | 31 |
+| Half a second after cancellation, five samples | 4.89–5.34 | 30.22–30.85 | 342–344 | 12 | 27 |
+| Twelve seconds after the last cancellation | 5.29 | 30.84 | 342 | 12 | 26 |
+
+Use PowerShell to refresh `System.Diagnostics.Process` and read `TotalProcessorTime`, private bytes, working set and handle count. Use `GetGuiResources` for GDI and USER counts. Processor time stayed at 0.03125 seconds for the initial 30 seconds and at 0.21875 seconds for the final 12 seconds, within the resolution of that counter. Warm process memory and handle counts remained above the initial tray level. GDI object counts returned to 12 after each close. Five cycles cannot establish long-term leak freedom.
+
+For each cycle forward `--screenshot`, wait for the first named process window with Windows UI Automation, wait another 550 ms to sample, close the overlay through its window pattern and wait for all windows to disappear. The first launch-to-window interval was 241 ms and the next four were 150–153 ms. These timings include secondary process startup and UI Automation polling every 80 ms. They do not measure Alt+A dispatch, final scanout or peak memory. The diagnostic did not save or copy any screen pixels.
+
+### Selection with window previews and resize handles
+
+The same Release procedure with window detection, selection controls and the unsaved-image alert enabled produced the following samples. The five cycles opened the overlay and cancelled it without confirming a selection. The alert was not displayed. The shortcut was registered.
+
+| Sample | Private bytes (MiB) | Working set (MiB) | Handles | GDI objects | USER objects |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tray before any window | 3.05–3.16 | 12.53–12.59 | 231 | 7 | 10 |
+| Frozen selection, five samples | 20.82–21.09 | 39.06–39.55 | 353–355 | 16 | 31 |
+| Half a second after cancellation, five samples | 4.84–5.12 | 22.82–23.31 | 343–345 | 12 | 27 |
+| Twelve seconds after the last cancellation | 5.07 | 23.30 | 343 | 12 | 26 |
+
+Reported process CPU time stayed at 0.046875 seconds during the first 30 idle seconds and at 0.328125 seconds during the final 12. The first forwarded launch reached a named window in 212 ms. The next four took 168, 173, 167 and 161 ms. The idle readings include no measurable CPU increase at this counter's resolution. A single pair of runs cannot isolate a performance difference. Memory depends on screen resolution and the warm process retained resources above the cold tray baseline.
+
+### Selection markup and native save dialog
+
+Use the Release configuration, host and counters from [resident screenshot measurements](#resident-screenshot-measurements). Start a fresh instance per row. Run the [desktop selection scenario](../../e2e/scenarios.ps1) with the preferences set to English and dark and the app back in the tray. Invoke the Adjust case through `--screenshot` five times. For each capture, select the 320 × 240 color fixture, reselect, move and resize to 48 × 48. Vary the steps between resize and **Edit** as shown. Check the expected pixels in the editor and close it before repeating. The first row expects the original color in both sampled positions. No desktop pixels are saved or copied.
+
+Take process samples 350 ms after resize, after redo in the dialog case, and after closing the viewer information sheet. Measure again 500 ms after closing the viewer and after another 12 seconds idle on the last cycle. The range covers the five post-close samples. The last four columns are final idle readings.
+
+| Steps before Edit | Post-close private MiB | Idle private MiB | Idle working set MiB | Handles | GDI / USER |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No marks | 5.91–6.77 | 6.59 | 27.12 | 361 | 12 / 26 |
+| Mask a corner, undo, redo | 5.92–6.89 | 6.59 | 27.10 | 361 | 12 / 26 |
+| Same mark and history, open and cancel the native save dialog | 14.71–16.41 | 16.31 | 66.04 | 668 | 74 / 43 |
+
+In the third run, adding the mask and undoing and redoing it changed sampled private memory by 0.00–0.05 MiB per cycle before opening the dialog. GDI counts after each close stayed at 74 for the dialog run and 12 in the other two runs. The higher retained resource count was associated with opening the dialog. These samples cannot identify the owner of retained allocations. Process CPU time did not advance during the final 12 idle seconds in any run. These are point samples of a small selection. They do not establish peak memory, large-image performance or long-term leak behavior.
+
 Related rules include [`M-HOTPATH`](../references/microsoft/guidelines.md#M-HOTPATH), [`M-MEM-REUSE`](../references/microsoft/guidelines.md#M-MEM-REUSE), [`M-INITIAL-CAPACITY`](../references/microsoft/guidelines.md#M-INITIAL-CAPACITY), and [`M-LOG-OVERHEAD`](../references/microsoft/guidelines.md#M-LOG-OVERHEAD).
 
 [Development standards](README.md) · [References](../references/README.md)

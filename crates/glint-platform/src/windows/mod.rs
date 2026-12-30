@@ -1,14 +1,24 @@
 //! Native media support on Windows.
 
 mod capture;
+mod clipboard;
+mod desktop_capture;
+mod display;
 mod export;
+mod recording;
 #[cfg(feature = "sdl3")]
 mod video;
+mod window_bounds;
 #[cfg(feature = "sdl3")]
 pub use video::{decode_system_video, decode_system_video_from};
 
 pub use capture::screen_capture_supported;
+pub use clipboard::copy_screenshot;
+pub use desktop_capture::capture_desktop;
+pub use display::{active_desktop_monitors, active_display_sources};
 pub use export::save_png_copy;
+pub use recording::{exclude_recording_controls, record_region};
+pub use window_bounds::visible_window_bounds;
 
 /// Reads the Windows preference for animations inside application windows.
 ///

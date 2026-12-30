@@ -260,7 +260,9 @@ impl Crop {
                 canvas.rect(),
                 prepare_native,
             );
-            self.interact(ui, image, canvas.hovered());
+            if !super::modal_open(ui) {
+                self.interact(ui, image, canvas.hovered());
+            }
         }
         let mut action = None;
         ui.container(actions::panel(ui.theme(), 1.))
@@ -317,6 +319,9 @@ impl Crop {
                     let apply = ui.button(t!("crop-apply")).primary().clicked();
                     (cancel, apply)
                 };
+                if super::modal_open(ui) {
+                    return;
+                }
                 if cancel || ui.key_pressed(Key::Escape) {
                     action = Some(Action::CancelCrop);
                 } else if apply || ui.key_pressed(Key::Enter) {

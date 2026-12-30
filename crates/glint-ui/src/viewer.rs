@@ -66,11 +66,20 @@ pub use raster::Resize;
 pub use video::PlaybackAction;
 
 const IMAGE_VIEW_TAG: u32 = 0x474c_4e54;
+const REPLACE_SCREENSHOT: &str = "replace-with-screenshot";
+
+fn modal_open(ui: &Ui<'_>) -> bool {
+    [info::KEY, REPLACE_SCREENSHOT]
+        .into_iter()
+        .any(|key| ui.is_dialog_open(key) || ui.dialog_dismissed(key))
+}
 
 struct Photo {
     name: String,
+    source_format: Option<ImageFormat>,
     file: Option<ImageFile>,
     image: Arc<PixelFrame>,
+    unsaved: bool,
     source_size: PixelSize,
     zoom: Zoom,
     raster: Raster,
@@ -93,6 +102,7 @@ pub struct Viewer {
     checker: Option<(Color, Color)>,
     photo: Option<Photo>,
     preview: Option<Photo>,
+    pending_screenshot: Option<PixelFrame>,
     video_enabled: bool,
     video: Option<video::Video>,
     opening_video: bool,
@@ -137,6 +147,7 @@ impl Viewer {
 
     /// Keeps the previous image visible while its replacement is decoded.
     pub fn loading(&mut self, request: &ImageRequest) {
+        self.pending_screenshot = None;
         self.opening_video = false;
         self.playback_action = None;
         if let Some(clip) = &mut self.video {
@@ -175,6 +186,8 @@ impl Viewer {
             .into_owned();
         self.preview = Some(Photo {
             name,
+            unsaved: false,
+            source_format: Some(ImageFormat::Jpeg),
             file: Some(ImageFile {
                 path,
                 format: ImageFormat::Jpeg,
@@ -189,8 +202,71 @@ impl Viewer {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// Stages a finished screenshot for confirmation if the current image has
+    /// unsaved pixels or an active crop. Otherwise installs it without a copy.
+    pub fn open_screenshot(&mut self, image: PixelFrame) {
+        self.steps = 0;
+        if self.crop.is_some() || self.photo.as_ref().is_some_and(|photo| photo.unsaved) {
+            // The host cancelled the previous load before handing over this frame.
+            self.loading = false;
+            self.opening_video = false;
+            self.preview = None;
+            self.action = None;
+            self.menu_open = false;
+            self.pending_screenshot = Some(image);
+            self.revision = self.revision.wrapping_add(1);
+            return;
+        }
+        self.install_screenshot(image);
+    }
+
+    /// Another capture must wait until the current replacement decision is resolved.
+    #[must_use]
+    pub fn awaiting_screenshot_decision(&self) -> bool {
+        self.pending_screenshot.is_some()
+    }
+
+    fn install_screenshot(&mut self, image: PixelFrame) {
+        self.install(
+            Ok(ImageResult::Opened(None, image)),
+            Some(t!("screenshot-image").to_string()),
+        );
+    }
+
+    fn confirm_screenshot(&mut self, ui: &mut Ui<'_>) {
+        if self.pending_screenshot.is_none() {
+            if ui.is_dialog_open(REPLACE_SCREENSHOT) {
+                ui.close_dialog(REPLACE_SCREENSHOT);
+            }
+            return;
+        }
+        if ui.is_dialog_open(info::KEY) {
+            ui.close_dialog(info::KEY);
+        }
+        if !ui.is_dialog_open(REPLACE_SCREENSHOT) && !ui.dialog_dismissed(REPLACE_SCREENSHOT) {
+            ui.open_dialog(REPLACE_SCREENSHOT);
+        }
+        let replace = ui
+            .alert_dialog(REPLACE_SCREENSHOT, t!("screenshot-replace-title"))
+            .description(t!("screenshot-replace-detail"))
+            .cancel(t!("screenshot-keep"))
+            .confirm(t!("screenshot-replace"))
+            .danger()
+            .confirmed();
+        if replace && let Some(image) = self.pending_screenshot.take() {
+            self.install_screenshot(image);
+            ui.request_repaint();
+        } else if ui.dialog_dismissed(REPLACE_SCREENSHOT) {
+            self.pending_screenshot = None;
+        }
+    }
+
     /// Installs a worker result. Failures preserve the image and the directory cursor.
     pub fn finish(&mut self, result: io::Result<ImageResult>) {
+        self.install(result, None);
+    }
+
+    fn install(&mut self, result: io::Result<ImageResult>, screenshot_name: Option<String>) {
         let browsing = std::mem::take(&mut self.steps) != 0;
         self.loading = false;
         self.opening_video = false;
@@ -203,11 +279,17 @@ impl Viewer {
                 self.video = None;
                 self.playback_action = None;
                 self.reveal = self.photo.is_some() && !browsing && preview.is_none();
-                let name = file
-                    .as_ref()
-                    .and_then(|f| f.path.file_name())
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| t!("clipboard-image").to_string());
+                let (name, source_format) = if let Some(name) = screenshot_name {
+                    (name, None)
+                } else {
+                    let format = file.as_ref().map_or(ImageFormat::Png, |file| file.format);
+                    let name = file
+                        .as_ref()
+                        .and_then(|f| f.path.file_name())
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| t!("clipboard-image").to_string());
+                    (name, Some(format))
+                };
                 let preview = preview.filter(|p| {
                     p.file
                         .as_ref()
@@ -220,7 +302,9 @@ impl Viewer {
                 raster.pixels = preview.and_then(|p| Arc::into_inner(p.image));
                 self.photo = Some(Photo {
                     source_size: image.size(),
+                    unsaved: file.is_none(),
                     name,
+                    source_format,
                     file,
                     image: Arc::new(image),
                     zoom,
@@ -230,6 +314,7 @@ impl Viewer {
             }
             Ok(ImageResult::Rotated(image) | ImageResult::Cropped(image)) => {
                 if let Some(photo) = &mut self.photo {
+                    photo.unsaved = true;
                     photo.source_size = image.size();
                     photo.image = Arc::new(image);
                     photo.raster = Raster::default();
@@ -239,6 +324,7 @@ impl Viewer {
             }
             Ok(ImageResult::Flipped(image)) => {
                 if let Some(photo) = &mut self.photo {
+                    photo.unsaved = true;
                     photo.source_size = image.size();
                     photo.image = Arc::new(image);
                     photo.raster = Raster::default();
@@ -297,7 +383,7 @@ impl Viewer {
         if self.video.is_some() && ui.is_dialog_open(info::KEY) {
             ui.close_dialog(info::KEY);
         }
-        let modal = ui.is_dialog_open(info::KEY) || ui.dialog_dismissed(info::KEY);
+        let modal = self.awaiting_screenshot_decision() || modal_open(ui);
         let cropping = self.crop.is_some();
         let viewing = !modal && !self.menu_open && !cropping;
         if viewing {
@@ -373,6 +459,7 @@ impl Viewer {
         if let Some(photo) = &self.photo {
             info::show(ui, photo);
         }
+        self.confirm_screenshot(ui);
         if matches!(self.action, Some(Action::Save)) {
             self.action = None;
             self.choose_export(ui);
@@ -756,7 +843,7 @@ impl Photo {
             self.raster
                 .schedule(ui, target, &self.image, image, rect, prepare_native);
         }
-        if ui.is_dialog_open(info::KEY) || ui.dialog_dismissed(info::KEY) {
+        if modal_open(ui) {
             self.drag = None;
             return Some((layout, target));
         }

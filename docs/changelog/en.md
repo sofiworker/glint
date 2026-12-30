@@ -6,6 +6,12 @@
 
 ### Desktop
 
+- Record an unmarked Alt+A selection on one display as a silent H.264 MP4. Pause, resume and stop from the floating bar. Play a completed clip when the viewer is closed. Windows video playback now crops decoder padding to the visible area.
+- Wait for the Windows clipboard to accept the screenshot. Retry short conflicts automatically and keep the selection and marks after failure.
+
+- Annotate the frozen region with rectangles, arrows, pen strokes, text and opaque mosaic blocks. Undo and redo marks before opening the editor, copying the selection or saving a new PNG. Direct copy and save leave the viewer untouched.
+- Press **Alt+A** on Windows, choose **Screenshot** in the tray or preferences, or use `--screenshot`. Click a highlighted window or drag a custom region. Move it, resize it or use the arrow keys for pixel adjustments. Choose **Edit**, double-click or press Enter to edit. Right-click or press Esc to cancel. Glint asks before replacing unsaved images or active crops. Captures stay in memory until you choose to copy or save them. The button and tray action remain available if the key is taken.
+
 - Move Rotate left and Full screen to the bottom toolbar alongside Crop and zoom. The toolbar and navigation buttons follow the window theme with a subtle translucent background.
 - Drag a crop region or select a centered square with **1:1**. Press Enter to apply or Esc to cancel. Copy and PNG export use the selected pixels after applying.
 - Correct the display of mirrored JPEGs with EXIF orientation 5 or 7.

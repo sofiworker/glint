@@ -9,21 +9,24 @@ publish.workspace = true
 workspace = true
 
 [features]
-sdl3 = ["dep:sdl3", "dep:glint-core"]
+sdl3 = ["dep:sdl3"]
 
 [dependencies]
-glint-core = { workspace = true, optional = true }
-glint-media.workspace = true
-
-[dev-dependencies]
 glint-core.workspace = true
+glint-media.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 sdl3 = { workspace = true, optional = true, features = ["build-from-source-static"] }
 windows = { workspace = true, features = [
+    "Win32_Devices_Display",
+    "Win32_Graphics_Dwm",
     "Win32_Foundation",
     "Win32_UI_HiDpi",
     "Win32_UI_WindowsAndMessaging",
+    # Acknowledged screenshot clipboard writes
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
     # Window and screen capture with D3D11 frame interop
     "Foundation",
     "Graphics_Capture",
@@ -46,3 +49,7 @@ windows = { workspace = true, features = [
     "Media_Playback",
     "Storage_Streams",
 ] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Solid-color Win32 fixtures for the opt-in capture exclusion test.
+windows = { workspace = true, features = ["Win32_System_SystemServices"] }

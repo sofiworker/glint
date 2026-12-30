@@ -8,7 +8,7 @@ pub(super) enum Export {
     Idle,
     Choosing(Arc<PixelFrame>),
     Ready(PathBuf, Arc<PixelFrame>),
-    Writing,
+    Writing(std::sync::Weak<PixelFrame>),
     Finished(Result<(), io::ErrorKind>),
 }
 
@@ -64,7 +64,7 @@ impl Viewer {
 
     /// Keeps the viewer alive from destination selection through write acknowledgement.
     pub fn is_saving(&self) -> bool {
-        matches!(self.export, Export::Ready(..) | Export::Writing)
+        matches!(self.export, Export::Ready(..) | Export::Writing(_))
     }
 
     /// Transfers a confirmed destination and its shared pixel snapshot exactly once.
@@ -74,12 +74,20 @@ impl Viewer {
         };
         let path = std::mem::take(path);
         let image = Arc::clone(image);
-        self.export = Export::Writing;
+        self.export = Export::Writing(Arc::downgrade(&image));
         Some((path, image))
     }
 
     /// Reports a completed save independently of navigation and clipboard operations.
     pub fn finish_export(&mut self, result: io::Result<()>) {
+        // A late save may refer to a version from before another edit or navigation.
+        if result.is_ok()
+            && let Export::Writing(saved) = &self.export
+            && let Some(photo) = &mut self.photo
+            && saved.ptr_eq(&Arc::downgrade(&photo.image))
+        {
+            photo.unsaved = false;
+        }
         self.export = Export::Finished(result.map_err(|error| error.kind()));
     }
 }

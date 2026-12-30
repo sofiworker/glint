@@ -8,6 +8,9 @@ pub struct Panel {
     resident: bool,
     quit_requested: bool,
     capture: Option<bool>,
+    screenshot_requested: bool,
+    screenshot_shortcut_available: bool,
+    screenshot_failed: bool,
     appearance: Appearance,
     language: &'static str,
 }
@@ -20,6 +23,9 @@ impl Panel {
             resident: false,
             quit_requested: false,
             capture: None,
+            screenshot_requested: false,
+            screenshot_shortcut_available: false,
+            screenshot_failed: false,
             appearance: Appearance::System,
             language: match cpui::i18n::language().as_deref() {
                 Some("zh-CN") => "zh-CN",
@@ -46,6 +52,30 @@ impl Panel {
     /// Updates the capture support indicator. `None` means no query result is available.
     pub fn set_capture_support(&mut self, supported: Option<bool>) {
         self.capture = supported;
+    }
+
+    /// Sets whether the default global screenshot shortcut registered successfully.
+    pub fn set_screenshot_shortcut_available(&mut self, available: bool) {
+        self.screenshot_shortcut_available = available;
+    }
+
+    /// Shows the key binding in both menu and panel only when Glint owns it.
+    pub fn screenshot_label(&self) -> String {
+        if self.screenshot_shortcut_available {
+            t!("screenshot-shortcut").to_string()
+        } else {
+            t!("screenshot-image").to_string()
+        }
+    }
+
+    /// Shows an explicit local failure notice after an attempted capture.
+    pub fn set_screenshot_failed(&mut self, failed: bool) {
+        self.screenshot_failed = failed;
+    }
+
+    /// Takes a screenshot request made in the preferences panel.
+    pub fn take_screenshot_request(&mut self) -> bool {
+        std::mem::take(&mut self.screenshot_requested)
     }
 
     /// Builds window options from the current session's theme and language.
@@ -86,7 +116,30 @@ impl Panel {
                     ui.badge(concat!("v", env!("CARGO_PKG_VERSION")));
                 });
                 ui.separator();
-                ui.text(t!("preferences")).muted();
+                ui.flow()
+                    .w_fill()
+                    .items_center()
+                    .justify_between()
+                    .gap(8)
+                    .children(|ui| {
+                        ui.text(t!("preferences")).muted();
+                        if cfg!(windows)
+                            && ui
+                                .button(self.screenshot_label())
+                                .icon(IconName::Camera)
+                                .clicked()
+                        {
+                            self.screenshot_requested = true;
+                            self.screenshot_failed = false;
+                            ui.waker().wake();
+                        }
+                    });
+                if cfg!(windows) && !self.screenshot_shortcut_available {
+                    ui.text(t!("screenshot-shortcut-missing")).muted();
+                }
+                if self.screenshot_failed {
+                    ui.text(t!("screenshot-unavailable")).muted();
+                }
                 setting(ui, IconName::Palette, t!("appearance"), |ui| {
                     if ui
                         .segmented(&mut self.appearance)
@@ -184,6 +237,30 @@ mod tests {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             self.show(ui);
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn screenshot_activation_is_consumed_once_even_if_the_shortcut_is_taken() {
+        let _locale = i18n::test_locale("en-US");
+        let mut panel = Panel::new(None);
+        panel.set_screenshot_failed(true);
+        let mut harness = Harness::with(Setup::new().size(480, 366), panel);
+        harness.get(
+            Role::Label,
+            "Could not capture the desktop. Check the display settings and try again.",
+        );
+        harness.click(Role::Button, "Screenshot");
+        assert!(harness.app.take_screenshot_request());
+        assert!(!harness.app.take_screenshot_request());
+        assert!(!harness.app.screenshot_failed);
+        harness.app.set_screenshot_shortcut_available(true);
+        harness.resize(320, 280);
+        harness.click(Role::Button, "Screenshot (Alt+A)");
+        assert!(harness.app.take_screenshot_request());
+        cpui::i18n::set_language("zh-CN");
+        harness.resize(480, 366);
+        harness.get(Role::Button, "截图 (Alt+A)");
     }
 
     #[test]

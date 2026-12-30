@@ -17,6 +17,14 @@
 
 优先使用 CPUI 主题颜色和带名称的控件。浅色、深色强调色在 `Panel::options` 设置。操作图标使用 `cpui-icons`。修改品牌图形后，按[品牌素材说明](../../.github/assets/brand/README.md)重新生成[应用图标](../../crates/glint-app/assets/)。
 
+## 截图选区
+
+在 Windows 上，常驻实例通过 CPUI Desktop 注册 `Alt+A`。注册成功后，偏好面板和托盘菜单才会显示组合键。两个入口和 `--screenshot` 使用同一条截图流程。[应用层](../../crates/glint-app/src/screenshot.rs)在后台冻结各桌面源后才创建选区窗口。[选区视图](../../crates/glint-ui/src/screenshot.rs)在无边框窗口之间共享物理像素选区，预览可见窗口边界，绘制遮罩和缩放手柄。工具栏只显示在选区面积最大的屏幕上。[工具栏](../../crates/glint-ui/src/screenshot/toolbar.rs)提供标注工具、颜色、撤销、重做、保存和复制，拖动绘制期间自动隐藏。点击「编辑」、在画布上按 Enter，或在未启用绘制工具时双击选区，可将结果送入查看器。右键单击或按 Esc 会先放弃未完成的标注，再次操作则取消截图。关闭任一选区窗口也会取消截图。
+
+选区预览和后台按原始分辨率分块合成使用[同一套绘制代码](../../crates/glint-ui/src/screenshot/paint.rs)。直接复制和保存使用合并标注后的选区。CPUI 负责原生文件对话框。截图工作线程通过 [Windows 剪贴板接口](../../crates/glint-platform/src/windows/clipboard.rs) 提交 PNG 和 DIBV5，收到成功回执后关闭选区。剪贴板被占用时保留选区和标注供重试。替换未保存的图片或正在裁剪的内容前会弹出 CPUI 确认框。查看器直接接收合成帧，不经过文件或剪贴板。详见[屏幕映射与限制（英文）](../development/screenshot-capture.md)。
+
+「录制选区」接受单屏无标注的区域。拾光先关闭冻结窗口，再请求 Windows 将[悬浮控制栏](../../crates/glint-ui/src/recording.rs)排除在采集画面之外。开始、暂停、继续、停止和回放均由用户触发。工作线程在状态变化和文件写入完成时唤醒 CPUI。详见[录屏说明（英文）](../development/screen-recording.md)。
+
 ## 图片查看器
 
 Glint 通过 [`custom_area`](https://cpui.io/components/custom-area/) 和 `App::paint` 绘制图片。CPUI 0.4.3 的 [`Frame::pixels` 和 `pixels_scaled`](https://github.com/DEEIX-AI/cpui/blob/1ae45c625a4f63c00e7c4814a406711393dda7bc/crates/cpui-render/src/draw/frame.rs#L408-L450) 接收紧密排列、Alpha 未预乘的 RGBA8 像素。[`Bitmap::from_png`](https://github.com/DEEIX-AI/cpui/blob/1ae45c625a4f63c00e7c4814a406711393dda7bc/crates/cpui/src/ui/image.rs#L69-L96) 可以解码灰度 PNG，所得位图仍为 RGBA8。详见[输入验证与扩展提案（英文）](../development/image-pipeline.md#cpui-043-and-extension-options)。

@@ -14,18 +14,19 @@ pub(super) fn show(ui: &mut Ui<'_>, photo: &Photo) {
         .children(|ui| {
             ui.scroll().fill().gap(14).children(|ui| {
                 let size = photo.image.size();
-                let format = match photo.file.as_ref().map(|file| file.format) {
-                    Some(ImageFormat::Jpeg) => "JPEG",
-                    Some(ImageFormat::Bmp) => "BMP",
-                    Some(ImageFormat::Gif) => "GIF",
-                    Some(ImageFormat::WebP) => "WebP",
-                    Some(ImageFormat::Tiff) => "TIFF",
-                    Some(ImageFormat::Ico) => "ICO",
-                    Some(ImageFormat::Qoi) => "QOI",
-                    Some(ImageFormat::Png) | None => "PNG",
-                };
                 ui.row().w_fill().gap(10).items_center().children(|ui| {
-                    ui.badge(format);
+                    if let Some(format) = photo.source_format {
+                        ui.badge(match format {
+                            ImageFormat::Jpeg => "JPEG",
+                            ImageFormat::Bmp => "BMP",
+                            ImageFormat::Gif => "GIF",
+                            ImageFormat::WebP => "WebP",
+                            ImageFormat::Tiff => "TIFF",
+                            ImageFormat::Ico => "ICO",
+                            ImageFormat::Qoi => "QOI",
+                            ImageFormat::Png => "PNG",
+                        });
+                    }
                     ui.text(&photo.name).w_fill().font_medium().selectable();
                 });
                 ui.separator();
