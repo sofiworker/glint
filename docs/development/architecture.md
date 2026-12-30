@@ -8,12 +8,12 @@
 | Image geometry, timelines, undo history | [glint-core](../../crates/glint-core/) | Use domain types that can be tested independently of the desktop. |
 | Panels, themes, interaction state, text | [glint-ui](../../crates/glint-ui/) | Use CPUI types. Keep Win32 calls and device access out of views. |
 | Still image codecs, color and pixel buffers | [glint-media](../../crates/glint-media/) | Decode, edit, filter and encode independently of the desktop and native bindings. |
-| Shared plugin declarations | [glint-plugin-api](../../crates/glint-plugin-api/) | Define family-tagged capabilities, manifest validation and the future host ABI without loading native code. |
+| Shared plugin contracts | [glint-plugin-api](../../crates/glint-plugin-api/) | Define typed capability declarations, manifest validation and the future host ABI without loading native code. |
 | Capture, file publication, native resources | [glint-platform](../../crates/glint-platform/) | Expose safe APIs that encapsulate system errors and thread constraints. |
 
 For a crop, the UI provides a rectangle in core pixel coordinates. The media layer checks its bounds and copies the selected samples without changing precision. The application schedules edits and export. The platform layer publishes the encoded file without replacing existing data.
 
-The [unified plugin system](plugin-system.md) places image, video, audio and container providers in the Media family and future network or cloud providers in the Storage family. [`glint-plugin-api`](../../crates/glint-plugin-api/) currently contains only the safe placeholder model. Native library loading and worker-process management stay in `glint-platform` after the manifest and ABI contracts are reviewed.
+The [unified plugin foundation](plugin-system.md) owns one catalog, lifecycle supervisor, resource governor and diagnostic model for every plugin type. Media and storage are typed capability contracts under that host. [`glint-plugin-api`](../../crates/glint-plugin-api/) currently contains only safe metadata declarations. Runtime management belongs in `glint-app`, while native library loading and worker-process management belong in `glint-platform` after the contracts are reviewed.
 
 The [media surface proposal](media-surface.md#ownership) separates the viewer’s placement and controls from native presentation. The application coordinates a CPU default, optional integrated and discrete GPUs, and recovery without discarding edits.
 

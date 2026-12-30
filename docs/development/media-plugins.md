@@ -2,7 +2,7 @@
 
 [Architecture](architecture.md) · [Development standards](README.md) · [中文目录](../zh-CN/development/README.md)
 
-**Status — Built-in still images and the current video baseline are implemented.** The [workspace](../../Cargo.toml) now contains six crates. [`glint-plugin-api`](../../crates/glint-plugin-api/) is a safe placeholder for the unified plugin system's shared metadata model. Native loading, provider discovery, family-specific ABI tables and binary compatibility remain planned. Windows x64 is the first supported desktop. No plugin SDK or binary compatibility guarantee exists yet. See the [unified plugin system](plugin-system.md) for the Media and Storage family split.
+**Status — Built-in still images and the current video baseline are implemented.** The [workspace](../../Cargo.toml) now contains six crates. [`glint-plugin-api`](../../crates/glint-plugin-api/) is a safe metadata placeholder for the single plugin foundation. The shared host lifecycle and resource governor, provider discovery, typed capability APIs, native loading and binary compatibility remain planned. Windows x64 is the first supported desktop. No plugin SDK or binary compatibility guarantee exists yet. See the [unified plugin foundation](plugin-system.md) for the shared host and capability-type model.
 
 Glint should ship common codecs as built-in providers and let users install specialist codecs as native libraries without rebuilding the application. A camera RAW decoder is the first proposed plugin. The same registry should serve the file picker, folder navigation, command-line opens, drops and image information.
 
@@ -14,7 +14,7 @@ Glint should ship common codecs as built-in providers and let users install spec
 | --- | --- |
 | [`glint-core`](../../crates/glint-core/src/lib.rs) | Keep geometry, source pixel coordinates, crop bounds, clip ranges and edit decisions independent of codecs, OS handles and UI types. |
 | [`glint-media`](../../crates/glint-media/src/lib.rs) | Own the built-in codecs, frame layout, color conversion, resampling, edits and PNG encoder. Add safe provider interfaces as the registry evolves. |
-| [`glint-plugin-api`](../../crates/glint-plugin-api/) | Define the shared host ABI version, family-tagged capabilities, manifest validation and matching Rust declarations. The current crate is a safe placeholder and does not load code. |
+| [`glint-plugin-api`](../../crates/glint-plugin-api/) | Define the shared host ABI version, typed capability declarations, manifest validation and matching Rust metadata. The current crate is a safe placeholder and does not load code. |
 | [`glint-platform`](../../crates/glint-platform/src/lib.rs) | Handle exclusive file publication and native device resources. Add native library loading here. Implement the safe provider interfaces for native codecs and plugins. Keep raw pointers, unsafe calls and thread-affine cleanup here. |
 | [`glint-app`](../../crates/glint-app/src/desktop.rs) | Register providers, apply user choices, schedule work, cancel obsolete requests and coordinate shutdown. |
 | [`glint-ui`](../../crates/glint-ui/src/viewer.rs) | Request a view at a physical size, maintain interaction state, draw the result and localize failures. |

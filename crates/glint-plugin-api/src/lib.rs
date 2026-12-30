@@ -1,9 +1,9 @@
-//! Shared metadata and capability declarations for Glint's plugin families.
+//! Shared plugin metadata and typed capability declarations.
 //!
-//! This crate is the first placeholder for the unified plugin system. It keeps
-//! media and storage plugins under one host-level model while retaining
-//! separate capability families. It does not load native libraries, execute
-//! plugin code, parse manifests from disk or promise a stable binary ABI yet.
+//! This crate is the metadata placeholder for Glint's single plugin foundation.
+//! Capability domains define extension contracts under that host. This crate
+//! does not manage runtime lifecycles, resource budgets, load native libraries,
+//! execute plugin code, parse manifests from disk or promise a stable binary ABI.
 
 #![forbid(unsafe_code)]
 
@@ -43,9 +43,12 @@ impl ApiVersion {
     }
 }
 
-/// A top-level plugin family owned by the unified host.
+/// A namespace of capability contracts within the unified plugin system.
+///
+/// Domains classify APIs. They do not create independent plugin hosts,
+/// registries, lifecycle managers or resource governors.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum PluginFamily {
+pub enum CapabilityDomain {
     /// Image, video, audio, demuxing, muxing and related media capabilities.
     Media,
     /// Remote browsing, reading, writing and synchronization capabilities.
@@ -86,7 +89,7 @@ pub enum StorageCapability {
     Sync,
 }
 
-/// A family-tagged capability used in a common manifest and catalog.
+/// A domain-tagged capability managed by the common plugin host.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum PluginCapability {
     /// A media capability.
@@ -96,17 +99,17 @@ pub enum PluginCapability {
 }
 
 impl PluginCapability {
-    /// Returns the family that owns this capability.
+    /// Returns the API domain that defines this capability.
     #[must_use]
-    pub const fn family(self) -> PluginFamily {
+    pub const fn domain(self) -> CapabilityDomain {
         match self {
-            Self::Media(_) => PluginFamily::Media,
-            Self::Storage(_) => PluginFamily::Storage,
+            Self::Media(_) => CapabilityDomain::Media,
+            Self::Storage(_) => CapabilityDomain::Storage,
         }
     }
 }
 
-/// The execution boundary selected by a plugin manifest.
+/// The execution boundary selected by host policy for a plugin instance.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ExecutionModel {
     /// The plugin shares the Glint process and its failure boundary.
@@ -122,7 +125,7 @@ pub enum PluginPermission {
     ReadLocalFiles,
     /// Write user-confirmed local files through a host-owned destination interface.
     WriteLocalFiles,
-    /// Access remote network endpoints through the storage host contract.
+    /// Request mediated access to remote endpoints for an admitted capability.
     Network,
     /// Ask the host to use the operating system credential store without exposing raw credentials.
     CredentialStore,
@@ -181,13 +184,6 @@ pub enum ManifestError {
     EmptyVersion,
     /// The manifest has no capabilities.
     NoCapabilities,
-    /// A capability belongs to another family.
-    CapabilityFamilyMismatch {
-        /// The family declared by the manifest.
-        expected: PluginFamily,
-        /// The family carried by the capability.
-        actual: PluginFamily,
-    },
     /// The same capability appears more than once.
     DuplicateCapability,
     /// The entrypoint is empty after trimming.
@@ -203,12 +199,6 @@ impl fmt::Display for ManifestError {
             Self::EmptyName => formatter.write_str("plugin name is empty"),
             Self::EmptyVersion => formatter.write_str("plugin version is empty"),
             Self::NoCapabilities => formatter.write_str("plugin has no capabilities"),
-            Self::CapabilityFamilyMismatch { expected, actual } => {
-                write!(
-                    formatter,
-                    "capability family {actual:?} does not match {expected:?}"
-                )
-            }
             Self::DuplicateCapability => formatter.write_str("plugin capability is duplicated"),
             Self::EmptyEntrypoint => formatter.write_str("plugin entrypoint is empty"),
             Self::DuplicatePluginId => formatter.write_str("plugin ID is already registered"),
@@ -218,14 +208,13 @@ impl fmt::Display for ManifestError {
 
 impl Error for ManifestError {}
 
-/// A validated, family-specific plugin declaration.
+/// A validated plugin declaration under the shared host contract.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PluginManifest {
     id: PluginId,
     name: String,
     version: String,
     host_abi: ApiVersion,
-    family: PluginFamily,
     capabilities: Vec<PluginCapability>,
     execution: ExecutionModel,
     permissions: Vec<PluginPermission>,
@@ -236,13 +225,12 @@ impl PluginManifest {
     /// Creates a manifest with the current host ABI and no permissions.
     ///
     /// # Errors
-    /// Rejects empty names or versions, an empty capability list, duplicate
-    /// capabilities and capabilities from another plugin family.
+    /// Rejects empty names or versions, an empty capability list and duplicate
+    /// capabilities.
     pub fn new(
         id: PluginId,
         name: impl Into<String>,
         version: impl Into<String>,
-        family: PluginFamily,
         capabilities: impl IntoIterator<Item = PluginCapability>,
     ) -> Result<Self, ManifestError> {
         let name = name.into();
@@ -259,12 +247,6 @@ impl PluginManifest {
         }
         let mut seen = BTreeSet::new();
         for capability in &capabilities {
-            if capability.family() != family {
-                return Err(ManifestError::CapabilityFamilyMismatch {
-                    expected: family,
-                    actual: capability.family(),
-                });
-            }
             if !seen.insert(*capability) {
                 return Err(ManifestError::DuplicateCapability);
             }
@@ -274,7 +256,6 @@ impl PluginManifest {
             name,
             version,
             host_abi: HOST_ABI,
-            family,
             capabilities,
             execution: ExecutionModel::InProcess,
             permissions: Vec::new(),
@@ -282,7 +263,7 @@ impl PluginManifest {
         })
     }
 
-    /// Sets the execution boundary used by the host.
+    /// Declares an execution preference for later host admission.
     #[must_use]
     pub const fn with_execution_model(mut self, execution: ExecutionModel) -> Self {
         self.execution = execution;
@@ -342,19 +323,13 @@ impl PluginManifest {
         self.host_abi
     }
 
-    /// Returns the top-level capability family.
-    #[must_use]
-    pub const fn family(&self) -> PluginFamily {
-        self.family
-    }
-
     /// Returns the validated capabilities.
     #[must_use]
     pub fn capabilities(&self) -> &[PluginCapability] {
         &self.capabilities
     }
 
-    /// Returns the requested execution boundary.
+    /// Returns the declared execution preference.
     #[must_use]
     pub const fn execution_model(&self) -> ExecutionModel {
         self.execution
@@ -408,11 +383,14 @@ impl PluginCatalog {
         self.manifests.values()
     }
 
-    /// Iterates over manifests belonging to one plugin family.
-    pub fn by_family(&self, family: PluginFamily) -> impl Iterator<Item = &PluginManifest> {
-        self.manifests
-            .values()
-            .filter(move |manifest| manifest.family() == family)
+    /// Iterates over plugins that provide at least one capability in a domain.
+    pub fn by_domain(&self, domain: CapabilityDomain) -> impl Iterator<Item = &PluginManifest> {
+        self.manifests.values().filter(move |manifest| {
+            manifest
+                .capabilities()
+                .iter()
+                .any(|capability| capability.domain() == domain)
+        })
     }
 }
 
@@ -425,12 +403,11 @@ mod tests {
     }
 
     #[test]
-    fn validates_family_specific_capabilities_and_catalog_uniqueness() {
-        let manifest = PluginManifest::new(
+    fn one_catalog_manages_distinct_media_and_storage_plugin_types() {
+        let media = PluginManifest::new(
             media_id(),
             "Example media",
             "0.1.0",
-            PluginFamily::Media,
             [
                 PluginCapability::Media(MediaCapability::ImageDecoder),
                 PluginCapability::Media(MediaCapability::VideoDecoder),
@@ -439,39 +416,34 @@ mod tests {
         .unwrap()
         .with_entrypoint("plugins/example.dll")
         .unwrap();
+        let storage = PluginManifest::new(
+            PluginId::new("org.example.cloud").unwrap(),
+            "Example cloud",
+            "0.1.0",
+            [PluginCapability::Storage(StorageCapability::Reader)],
+        )
+        .unwrap()
+        .with_execution_model(ExecutionModel::OutOfProcess);
         let mut catalog = PluginCatalog::default();
-        catalog.register(manifest.clone()).unwrap();
-        assert_eq!(catalog.get(manifest.id()), Some(&manifest));
-        assert_eq!(catalog.by_family(PluginFamily::Media).count(), 1);
+        catalog.register(media.clone()).unwrap();
+        catalog.register(storage).unwrap();
+        assert_eq!(catalog.get(media.id()), Some(&media));
+        assert_eq!(catalog.by_domain(CapabilityDomain::Media).count(), 1);
+        assert_eq!(catalog.by_domain(CapabilityDomain::Storage).count(), 1);
         assert_eq!(
-            catalog.register(manifest).unwrap_err(),
+            catalog.register(media).unwrap_err(),
             ManifestError::DuplicatePluginId
         );
     }
 
     #[test]
-    fn rejects_cross_family_and_duplicate_capabilities() {
+    fn rejects_duplicate_capabilities() {
         let id = media_id();
-        assert_eq!(
-            PluginManifest::new(
-                id.clone(),
-                "Example",
-                "0.1.0",
-                PluginFamily::Media,
-                [PluginCapability::Storage(StorageCapability::Reader)],
-            )
-            .unwrap_err(),
-            ManifestError::CapabilityFamilyMismatch {
-                expected: PluginFamily::Media,
-                actual: PluginFamily::Storage,
-            }
-        );
         assert_eq!(
             PluginManifest::new(
                 id,
                 "Example",
                 "0.1.0",
-                PluginFamily::Media,
                 [
                     PluginCapability::Media(MediaCapability::ImageDecoder),
                     PluginCapability::Media(MediaCapability::ImageDecoder),
@@ -488,14 +460,12 @@ mod tests {
             PluginId::new("org.example.cloud").unwrap(),
             "Example cloud",
             "0.1.0",
-            PluginFamily::Storage,
             [PluginCapability::Storage(StorageCapability::Reader)],
         )
         .unwrap()
         .with_execution_model(ExecutionModel::OutOfProcess)
         .with_permission(PluginPermission::Network)
         .with_permission(PluginPermission::CredentialStore);
-        assert_eq!(manifest.family(), PluginFamily::Storage);
         assert_eq!(manifest.execution_model(), ExecutionModel::OutOfProcess);
         assert_eq!(manifest.permissions().len(), 2);
     }
@@ -506,7 +476,6 @@ mod tests {
             PluginId::new("org.example.media").unwrap(),
             "Example media",
             "0.1.0",
-            PluginFamily::Media,
             [PluginCapability::Media(MediaCapability::ImageDecoder)],
         )
         .unwrap()

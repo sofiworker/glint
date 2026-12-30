@@ -1,129 +1,129 @@
-# Unified plugin system
+# Unified plugin foundation
 
-[Architecture](architecture.md) · [Media plugins](media-plugins.md) · [Development standards](README.md)
+[Architecture](architecture.md) · [Media provider research](media-plugins.md) · [Development standards](README.md)
 
-**Status — The common metadata model is now a placeholder crate.** [`glint-plugin-api`](../../crates/glint-plugin-api/) defines the host ABI version, family-specific capability names, execution model, permission declarations, manifest validation and an in-memory catalog. It does not discover files, load DLLs or SOs, execute third-party code, or promise binary compatibility. The application-level `PluginHost`, `MediaHost` and `StorageHost` runtime types are not implemented yet. Existing built-in media decoding remains on its current independent path.
+**Status — The metadata placeholder is implemented.** [`glint-plugin-api`](../../crates/glint-plugin-api/) defines plugin identity, capability types, execution preference, permission requests, manifest validation and one in-memory catalog. The application host, runtime lifecycle, resource governor, metrics, manifest discovery, code loading and stable binary ABI are not implemented. Built-in image and video providers still run through their existing application paths.
 
-## Goals
+## System model
 
-Glint has one plugin system at the application boundary. A plugin belongs to a capability family and uses the family contract that matches its data and lifetime.
+Glint has one plugin foundation. It owns the cross-cutting rules that every plugin follows. Media, storage and future capabilities are typed extension contracts managed by that foundation.
 
-| Family | Initial capabilities | Typical examples |
+| Capability type | Examples | Domain-specific contract |
 | --- | --- | --- |
-| Media | Image and video decoders, image and video encoders, audio decoders and encoders, demuxers and muxers | RAW image development, an additional video codec, a media container provider |
-| Storage | Remote browsing, reading, writing and synchronization | A network disk, object storage, a WebDAV account, a cloud drive |
+| Media | Still-image and video decode, audio decode, image and video encode, demux and mux | Probe inputs, report metadata, plan bounded outputs, exchange validated frames or packets, support cancellation and close sessions |
+| Storage | Remote browse, ranged reads, writes and synchronization | Expose stable remote item identities, bound results, mediate credentials, report conflicts and acknowledge publication |
 
-The planned common host model covers identity, version negotiation, discovery policy, permissions, execution boundaries, cancellation, shutdown and diagnostics. A media plugin never receives storage credentials. A storage plugin never receives editable pixel buffers unless a future capability explicitly grants a bounded transfer.
+These types may have different APIs, data models and execution needs. They share one plugin identity model, catalog, trust policy, lifecycle supervisor, resource accounting and diagnostics. A plugin declares the capability types it implements. The host applies permissions and budgets to each admitted instance. No capability type owns a separate plugin system.
 
-## Boundaries
+## Architecture boundary
 
 ```text
 glint-app
-  └─ PluginHost (planned)        admission, user choice, sessions, cancellation and shutdown
-       ├─ MediaHost (planned)    decode, encode, demux, mux and frame ownership
-       └─ StorageHost (planned)  browse, read, write, sync and credential policy
+  └─ PluginHost (planned)
+       ├─ admission, trust and enablement
+       ├─ lifecycle and session supervision
+       ├─ resource budgets, backpressure and metrics
+       └─ PluginInstance (one per admitted provider)
+            └─ typed capability contracts
+                 ├─ Media: image, video, audio and containers
+                 ├─ Storage: remote browse, read, write and sync
+                 └─ Future capability types
 
-glint-plugin-api       shared manifest, ABI version and capability declarations
-glint-platform         native loading, process launch, OS handles and thread cleanup
-glint-media            built-in codecs and safe media frame types
-glint-core             geometry, time ranges and identifiers without OS handles
-glint-ui               file and remote-item presentation without plugin calls
+glint-plugin-api   shared identity, manifest and capability declarations
+glint-platform     dynamic-library and worker-process wrappers, OS limits
+glint-media        built-in media codecs, frame validation and pixel operations
+glint-core         geometry, time ranges and identifiers without OS handles
+glint-ui           user interaction and presentation without plugin calls
 ```
 
-`glint-plugin-api` contains declarations that can be shared by a host and an SDK. The host remains in `glint-app`. Native loading and process management remain in `glint-platform`. Media frame validation stays in `glint-media`, and storage credentials stay in the host or an OS credential service.
+The host belongs in `glint-app`. `glint-plugin-api` owns contracts and portable metadata. Native library loading, process launch and operating-system resource queries belong behind safe `glint-platform` APIs. Capability implementations stay in their owning provider. Views receive prepared results and do not own plugin sessions.
 
-## Common manifest
+Built-in providers and installed providers should register through the same capability adapter once the host contract exists. This lets the application apply the same source selection, cancellation, resource budgets and observability to bundled codecs and future extensions. Current built-in decode paths have not been moved behind that host yet.
 
-Every installed plugin has a manifest that can be read without executing the plugin. The first schema must contain at least the following fields.
+## Shared host responsibilities
+
+### Lifecycle
+
+The host owns provider admission and the state transitions for every plugin type:
+
+```text
+discovered → validated → enabled → starting → running → draining → stopped
+                                      ↘ failed
+```
+
+The host validates metadata before execution, checks trust and permissions, creates sessions, rejects new work during shutdown, cancels disposable requests, drains confirmed operations, closes sessions on their owning execution boundary and releases the library or worker last. Reopen and retry operations use new session identifiers so late results cannot mutate a newer document. Restart policy is explicit and bounded.
+
+### Memory and leak handling
+
+The host accounts for host-owned frame and packet buffers, queued bytes, concurrent sessions and outstanding leases. It defines per-instance and per-session byte budgets, allocation limits and overload behavior. Capability adapters validate dimensions and lengths before accepting memory. Buffers have explicit owners and release points.
+
+In-process code shares the application's address space. The host cannot generally identify every allocation made by an arbitrary plugin, forcibly reclaim leaked memory or safely stop a stuck call. In-process execution therefore requires a trusted provider and cooperative resource contracts. Out-of-process execution provides a reclaimable process boundary. Hard memory or CPU enforcement still needs platform-specific limits and monitoring. Killing a worker reclaims its process memory but can interrupt an unacknowledged operation, so confirmed writes and exports need a separate completion protocol.
+
+### Performance and health
+
+The host applies bounded queues, backpressure, concurrency limits, operation deadlines and cancellation. It records provider-scoped counters and timings such as request latency, queue depth, bytes in flight, working-set observations, completed operations and failures. Media adapters can add decode throughput and frame-drop measurements. Storage adapters can add remote latency, transfer bytes and retry counts. User file content, pixels, credentials and full paths stay out of diagnostics.
+
+Measurements guide policy. A slow or failing provider can be marked unhealthy, have new work withheld or be disabled after an explicit policy decision. The host does not silently retry corruption, cancellation or resource-limit failures through another provider.
+
+## Manifest and capability declarations
+
+An installed plugin has metadata that can be inspected without executing its code.
 
 | Field | Purpose |
 | --- | --- |
-| `id` | Stable lowercase provider ID. It is the catalog key and must never change after publication. |
-| `name` and `version` | Human-readable display data. The release version is separate from the host ABI version. |
-| `family` | `media` or `storage`. The family selects the independent contract and permission policy. |
-| `capabilities` | A bounded list of family-specific decoder, encoder, storage or transport capabilities. |
-| `host_abi` | Major and minor compatibility version. A major mismatch rejects registration. |
-| `execution` | `in_process` or `out_of_process`. Storage plugins should default to a worker process because they handle network access and credentials. |
-| `permissions` | Explicit requests such as local file access, network access or credential-store access. |
-| `entrypoint` | A library path or worker identifier resolved inside a trusted plugin directory. |
-| `targets` | Operating system and architecture declarations. A manifest is never enough to claim support for an untested target. |
+| `id` | Stable lowercase provider identifier and catalog key |
+| `name` and `version` | Display identity and provider release version |
+| `host_abi` | Major and minor host-contract compatibility version |
+| `capabilities` | One or more typed contracts such as `media.video-decoder` or `storage.reader` |
+| `execution` | Requested execution boundary, subject to host trust and isolation policy |
+| `permissions` | Requests for mediated local-file, network or credential-store operations |
+| `entrypoint` | Library path or worker identifier resolved inside an approved plugin directory |
+| `targets` | Operating system and architecture declarations for the package |
 
-The placeholder crate validates IDs, names, versions, capability ownership and duplicate registrations. It deliberately does not parse a disk format yet. `targets` belongs to the proposed disk schema and is not represented in the current in-memory model. The next implementation should select a versioned, bounded format such as JSON, define target identifiers and path rules, then map it into the safe Rust model.
+The current Rust placeholder validates IDs, names, versions, nonempty capability lists, duplicate capabilities, entrypoint values and duplicate catalog IDs. A single catalog indexes providers by capability domain. The proposed on-disk fields `targets` and capability API versions are not yet represented or parsed. A future schema must be bounded, versioned and path-safe. A manifest request is not permission to execute code or access a resource.
 
-## Media plugin contract
+## Capability contracts
 
-Media plugins are part of the plugin system even when they only decode one image or video format. Their capabilities cover the complete media boundary rather than only a file extension.
+### Media
 
-### Image and video
+Image and video decoding, encoding, audio, demuxing and muxing are typed media capabilities under the shared host. Provider contracts should probe a bounded source prefix, report format and stream metadata, plan output dimensions before allocation, fill host-owned CPU planes or packets, poll cancellation and close sessions reliably. Video adds timestamps, seeking and duration when known. Audio adds sample rate, channel layout and presentation timing.
 
-- Probe a bounded source prefix and return a classified match.
-- Open a session bound to one source identity.
-- Report dimensions, orientation, stream metadata, pixel layouts and color metadata.
-- Plan a preview, region, full-image or timed-frame request before allocation.
-- Fill host-owned, validated CPU planes or return a classified failure.
-- Poll cancellation during long decode or encode operations.
-- Close sessions once on their owning worker after success, failure or cancellation.
+V1 external media contracts should exchange validated CPU-owned planes and packets. GPU texture leases require device identity, synchronization and release rules before they can cross a plugin boundary. The current OxideAV and Media Foundation implementations remain built-in providers until a host adapter and its lifecycle tests are implemented.
 
-### Audio and containers
+### Storage
 
-- Audio decoders expose sample format, channel layout, sample rate and timestamps.
-- Video decoders expose frame timestamps, duration when known, color metadata and seek behavior.
-- Demuxers and muxers keep packet ownership and stream timing explicit.
-- Encoders and confirmed exports use acknowledged completion and independent shutdown from disposable previews.
+Network drives, object stores, WebDAV and cloud providers implement storage capabilities under the same host. A storage provider returns stable remote item identifiers and bounded browse results. Reads use host-owned bounded buffers or cancellable streams. Writes require an explicit user operation and report conflicts and final publication. Synchronization declares its scope and conflict policy.
 
-V1 plugins exchange CPU-owned planes and packets. GPU texture leases remain outside the first ABI until device identity, synchronization and release are proven. The current built-in OxideAV and Media Foundation path stays independent of the plugin ABI until this contract is stable.
+The host mediates account selection and credential-store use. Plugins do not receive raw tokens or unrestricted local paths. When a user opens a remote item, a storage capability supplies a bounded source to a media capability. The media capability decodes that source. Remote writes remain explicit storage operations. These typed data paths share host admission and lifecycle supervision.
 
-## Storage plugin contract
+## Execution and trust
 
-Storage plugins are a separate family under the same host. They do not become media decoders merely because they can return a file. The host opens a storage item first, then passes a bounded read interface to the selected media provider.
+Every provider uses the same admission checks. The host verifies identity, ABI, target, requested capabilities, permissions, resolved entrypoint and user trust before loading code or starting a worker. Dependency lookup is restricted to approved locations. Updates take effect only after active sessions drain and the provider is restarted.
 
-### Operations
+The host chooses an execution boundary per provider and policy. Trusted built-in code can use an in-process adapter when latency or data movement requires it. Third-party code that handles credentials, network operations or untrusted media should prefer a worker process when the capability supports that model. The manifest cannot grant itself trust. A worker that stops responding is bounded by a shutdown deadline, then the host reports failure and applies the approved termination policy.
 
-| Operation | Contract |
-| --- | --- |
-| Browse | Return stable item IDs, display names, type hints, sizes and modification tokens. Do not return unbounded directory results. |
-| Read | Read bounded ranges or a cancellable stream through a host-owned buffer. Preserve the remote item identity while a media session is active. |
-| Write | Require an explicit user operation, report conflicts and acknowledge final publication. Never replace a remote item silently. |
-| Sync | Use an explicit scope, conflict policy and cancellation path. Keep credentials and refresh tokens in the host or OS credential service. |
+## Selection and data flow
 
-Storage plugins must not receive arbitrary local paths, raw credential values or unrestricted network access. A credential-store request asks the host to retrieve or use a credential on the plugin's behalf. The host decides which account and remote root are visible. A storage provider failure must preserve local edits and leave the source document usable.
+1. Identify the required typed capability from the operation and source.
+2. Apply the user's enabled-provider choice and the host's trust and permission policy.
+3. Prefer a built-in or installed provider that advertises the requested capability and format.
+4. Bind the selected provider, source identity and session generation to the operation.
+5. Retry only classified unsupported-capability or unrecognized-format results.
 
-## Loading and trust
-
-The planned host flow is as follows.
-
-1. Read manifests from designated installation directories without loading code.
-2. Validate the target, ABI major, provider ID, capability family, permission set and entrypoint path.
-3. Apply the user's enablement and trust policy. A manifest does not grant execution trust.
-4. Load an in-process media plugin or launch an out-of-process storage worker through `glint-platform`.
-5. Negotiate the family-specific capability table and create a session on a worker.
-6. Stop admission, cancel sessions, wait for in-flight calls, close sessions, call shutdown and release the library or worker last.
-
-An in-process plugin shares the application's crash boundary. The first media SDK therefore needs strict buffer validation, bounded calls and an explicit statement that an unresponsive plugin cannot be forcibly cancelled safely. Storage plugins should use the out-of-process model by default so network failures, credentials and provider crashes do not share the viewer's process.
-
-## Selection rules
-
-The host selects a provider by capability and source identity.
-
-1. Use a user-selected provider when it supports the requested operation.
-2. Prefer built-in providers for the formats they already support.
-3. Consider enabled plugins with a matching family, capability and format hint.
-4. Break ties by stable provider ID and preserve the provider in the document session.
-5. Retry only classified unsupported capability or unrecognized format results. Do not retry corruption, cancellation, invalid dimensions or resource-limit failures through another provider.
-
-Media and storage selection stay separate. A storage provider can supply the source bytes, but it cannot decide how Glint decodes or edits them. A media provider can consume a host-owned source interface, but it cannot browse an account or write a remote destination without a separate storage operation.
+Opening a cloud image uses a storage reader to provide source bytes, then an image decoder capability to produce a validated frame. Opening a local video uses a video decoder capability. Both operations pass through the same host lifecycle, resource budget and diagnostics. The provider types do not become separate catalogs or supervisors.
 
 ## Delivery stages
 
-| Stage | State | Required evidence |
+| Stage | State | Evidence required |
 | --- | --- | --- |
-| Shared metadata model | Placeholder implemented | Unit tests cover family validation, duplicate capabilities, permissions and duplicate IDs. |
-| Manifest file and catalog discovery | Planned | Parse bounded manifests, reject unsafe paths, handle duplicate IDs and run with no plugins installed. |
-| Media provider ABI | Planned | Compare C and Rust layouts, validate buffers, test cancellation, version mismatch, missing symbols and teardown. |
-| Storage provider ABI | Planned | Test account selection, remote browsing limits, range reads, write conflicts, credential isolation and worker shutdown. |
-| Host integration | Planned | Register built-ins and plugins without changing viewer state, preserve late-result rejection and expose classified failures. |
-| First external provider | Planned | Start with a redistributable media sample or a storage test provider, then verify packaging, permissions and recovery on Windows. |
+| Shared metadata model and catalog | Implemented placeholder | Unit tests cover plugin IDs, duplicate declarations, typed capability indexing, permission metadata and duplicate plugin IDs |
+| Host lifecycle contract | Planned | Fake providers verify admission, start, session ownership, cancellation, drain, failure and shutdown order |
+| Resource governor and observability | Planned | Boundary tests cover bytes, queues, concurrency, deadlines, retained leases, operation latency and overload behavior |
+| Execution adapters | Planned | Compare trusted in-process adapters with worker isolation, crash recovery, process cleanup and Windows resource limits |
+| Built-in media integration | Planned | Register current image and video providers through typed capabilities without changing viewer semantics |
+| External media capability | Planned | Test ABI compatibility, malformed frames, cancellation, missing symbols, timeouts and teardown |
+| Storage capability | Planned | Test account mediation, bounded browse and reads, write conflicts, credential privacy, worker recovery and synchronization scope |
 
-The current image and video viewer can continue using built-in providers. The placeholder does not block CPU-first rendering, video playback work or CPUI integration. It becomes a prerequisite before adding third-party codec DLLs, a RAW provider or a network-disk provider.
+The next implementation increment should define the host lifecycle and resource-accounting contracts with fake providers. It should exercise normal shutdown, cancellation, pressure and failed providers before dynamic loading. The current image and video viewer can continue using built-in providers during this work.
 
-[Media architecture](media-plugins.md) · [Media surface](media-surface.md) · [Architecture](architecture.md) · [Testing](testing.md)
+[Media provider research](media-plugins.md) · [Media surface](media-surface.md) · [Architecture](architecture.md) · [Testing](testing.md)
